@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.10.1] - 2026-12-24
+
 ### Changed
 
 - The text of a room on the card says plainly what the room gets and what you want.
