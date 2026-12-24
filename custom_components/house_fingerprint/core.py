@@ -20,6 +20,10 @@ type Hourly = Mapping[int, float]
 # with an assumed spread, or the heating curve that was entered.
 type Source = Literal["both", "flow", "curve"]
 type Kind = Literal["heat", "gas"]
+# Why a night does not count
+type Skip = Literal[
+    "no_data", "unsteady", "valve_closed", "no_water", "mild", "heating_off"
+]
 
 HOUR = 3600
 # Radiator output grows with (water − room) to this power (EN 442).
@@ -182,7 +186,7 @@ def curve_flow(outdoor: float, curve: Curve, design: float) -> float:
     return foot + (curve.design_flow - CURVE_FOOT) * _power(share, 1 / EXPONENT)
 
 
-def room_nights(
+def judge_nights(
     indoor: Hourly,
     outdoor: Hourly,
     flow: Hourly,
@@ -191,8 +195,9 @@ def room_nights(
     curves: Sequence[Curve],
     design: float,
     tz: tzinfo,
-) -> list[Night]:
-    """The nights on which the room and its radiator were in balance."""
+) -> dict[date, Night | Skip]:
+    """Each night, or why it does not count: the room and its radiator must be in
+    balance."""
     by_day: dict[date, list[int]] = defaultdict(list)
     for hour in sorted(indoor.keys() & outdoor.keys()):
         local = datetime.fromtimestamp(hour, tz)
@@ -200,17 +205,20 @@ def room_nights(
             by_day[local.date()].append(hour)
 
     curves = sorted(curves, key=lambda c: c.start)
-    nights = []
+    nights: dict[date, Night | Skip] = {}
     for day, hours in by_day.items():
         if len(hours) < MIN_HOURS:
+            nights[day] = "no_data"
             continue
         room = [indoor[h] for h in hours]
         outside = fmean(outdoor[h] for h in hours)
         if abs(room[-1] - room[0]) > MAX_DRIFT:
+            nights[day] = "unsteady"
             continue
         # A sensor that is gone, for example with its valve, closes nothing.
         asked = [demand[h] for h in hours if h in demand]
         if asked and fmean(asked) < MIN_DEMAND:
+            nights[day] = "valve_closed"
             continue
 
         source: Source
@@ -225,14 +233,31 @@ def room_nights(
             source, half = "curve", curve.spread / 2
             water = curve_flow(outside, curve, design)
         else:
+            nights[day] = "no_water"
             continue
         night = Night(day, fmean(room), outside, water - half, source, half)
-        if (
-            night.indoor - night.outdoor >= MIN_LIFT
-            and night.water - night.indoor >= MIN_WATER_LIFT
-        ):
-            nights.append(night)
+        if night.indoor - night.outdoor < MIN_LIFT:
+            nights[day] = "mild"
+        elif night.water - night.indoor < MIN_WATER_LIFT:
+            nights[day] = "heating_off"
+        else:
+            nights[day] = night
     return nights
+
+
+def room_nights(
+    indoor: Hourly,
+    outdoor: Hourly,
+    flow: Hourly,
+    back: Hourly,
+    demand: Hourly,
+    curves: Sequence[Curve],
+    design: float,
+    tz: tzinfo,
+) -> list[Night]:
+    """Only the nights that count."""
+    judged = judge_nights(indoor, outdoor, flow, back, demand, curves, design, tz)
+    return [night for night in judged.values() if isinstance(night, Night)]
 
 
 def _independent(values: Sequence[float], least: float = 0.0) -> float:

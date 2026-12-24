@@ -94,6 +94,18 @@
     :focus-visible { outline: 2px solid var(--primary-color, #03a9f4);
       outline-offset: 2px; }`;
 
+  const SKIPS = {
+    valve_closed: "valve closed",
+    unsteady: "temperature not steady",
+    no_data: "no data",
+    mild: "too mild outside",
+    heating_off: "heating off",
+  };
+  const skipped = (room) =>
+    Object.entries(room.skipped)
+      .map(([reason, n]) => `${n} × ${SKIPS[reason] ?? esc(reason)}`)
+      .join(", ");
+
   // The bar runs from a cold room to a hot one.
   const LOW = 5;
   const HIGH = 25;
@@ -105,7 +117,9 @@
       return `<div class="room"><span>${esc(room.name)}</span>
         <span class="soft">${room.nights} of ${
           room.nights_needed
-        } nights</span></div>`;
+        } nights</span>${
+          skipped(room) && `<span class="soft">Skipped: ${skipped(room)}</span>`
+        }</div>`;
     }
     const got = roomAt(room.ratio, flow, outdoor, room.half_spread);
     const cold = got < room.target - 0.25;
@@ -315,10 +329,10 @@
           )}, the coldest at ${num(limit.coldest_night, 1)} °C${
             limit.outdated ? ", all before the last change" : ""
           }.</p>`
-        : `<p>${
+        : `<p>${esc(r.detail)}</p><p class="soft">${
             r.knows_flow
-              ? "Collecting cold nights. The first result needs 10 of them."
-              : "Add your heating curve or a flow temperature sensor in the settings of House Fingerprint. Past nights count too, from the day the curve was set or the sensor was added."
+              ? "Only nights after the day that you entered for the heating curve count."
+              : "Do this in the settings of House Fingerprint. Past nights count too."
           }</p>`;
 
       const rooms = known.length

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- A status sensor that tells what the integration is doing, what is missing, and when the first result can come.
+- A sensor for the good nights of each room, with the reasons for skipped nights. The card shows them too.
+
+### Changed
+
+- The date of a heating curve says that only nights after it count.
+
+### Fixed
+
+- The setup showed “no data” for all rooms if it was opened right after a restart. It now uses the recorded temperatures until the sensors report.
+
 ## [0.3.0] - 2026-12-24
 
 ### Changed

@@ -209,7 +209,43 @@ async def test_a_closed_valve_does_not_count(recorded):
     outdoor = weather(START, 62, 1)
     await record_means(recorded, {demand: dict.fromkeys(outdoor, 40.0)})
     await set_up(recorded, study(demand_sensor=demand), curve())
-    assert (await results(recorded))["rooms"][0]["nights"] == 0
+    (report,) = (await results(recorded))["rooms"]
+    assert report["nights"] == 0
+    assert report["skipped"]["valve_closed"] > 40
+    nights = recorded.states.get(f"{HOUSE_SENSOR}_study_good_nights")
+    assert nights.state == "0"
+    assert nights.attributes["skipped_valve_closed"] > 40
+
+
+async def test_the_status_tells_what_is_missing(recorded):
+    """No heating curve, then one from last week, then one from last year."""
+
+    def status():
+        return recorded.states.get(f"{HOUSE_SENSOR}_status")
+
+    entry = await set_up(recorded, study())
+    assert status().state == "no_water"
+    await add_subentry(
+        recorded, entry, "curve", {"start": "2027-01-25", "design_flow": 60}
+    )
+    assert status().state == "collecting"
+    # Six nights from 26 to 31 January, so four more until 4 February
+    assert status().attributes["nights"] == {"Study": 6}
+    assert status().attributes["detail"] == (
+        "6 of 10 nights. The first result can come on 4 February."
+    )
+    await add_subentry(
+        recorded, entry, "curve", {"start": "2026-11-01", "design_flow": 60}
+    )
+    assert status().state == "ready"
+    assert status().attributes["detail"] == "Results for 1 of 1 rooms."
+
+
+async def test_the_status_names_a_silent_sensor(recorded):
+    await set_up(recorded, study(temperature_sensor="sensor.renamed"), curve())
+    status = recorded.states.get(f"{HOUSE_SENSOR}_status")
+    assert status.state == "no_data"
+    assert "sensor.renamed" in status.attributes["detail"]
 
 
 async def test_without_a_flow_temperature_it_says_what_is_missing(recorded):
@@ -373,11 +409,11 @@ async def test_one_device_and_a_removed_room_leaves_nothing(recorded):
     old = devices.async_get_or_create(
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, room_id)}, name="Study"
     )
-    assert len(er.async_entries_for_config_entry(entities, entry.entry_id)) == 6
+    assert len(er.async_entries_for_config_entry(entities, entry.entry_id)) == 9
     recorded.config_entries.async_remove_subentry(entry, room_id)
     await recorded.async_block_till_done(wait_background_tasks=True)
     left = er.async_entries_for_config_entry(entities, entry.entry_id)
-    assert len(left) == 5
+    assert len(left) == 7
     assert not [e for e in left if "study" in e.entity_id]
     assert devices.async_get(old.id) is None
     (device,) = dr.async_entries_for_config_entry(devices, entry.entry_id)

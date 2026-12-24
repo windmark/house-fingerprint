@@ -79,12 +79,14 @@ The heat loss in W/K is the best proof for windows and insulation, because radia
 
 ### Automations and agents
 
-| Sensor                       | Meaning                                             |
-| ---------------------------- | --------------------------------------------------- |
-| Needed flow temperature      | For the house and for each room, on the coldest day |
-| Limiting room                | The room that needs the hottest water               |
-| Heat loss                    | Of the whole house, in W/K                          |
-| Heat load on the coldest day | Of the whole house, in kW, with hot water           |
+| Sensor                       | Meaning                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------- |
+| Needed flow temperature      | For the house and for each room, on the coldest day                                   |
+| Limiting room                | The room that needs the hottest water                                                 |
+| Heat loss                    | Of the whole house, in W/K                                                            |
+| Heat load on the coldest day | Of the whole house, in kW, with hot water                                             |
+| Status                       | Diagnostic: ready, collecting nights, heating curve missing, or a sensor without data |
+| Good nights                  | Diagnostic, for each room: nights that count, and why others were skipped             |
 
 The action `house_fingerprint.get_results` returns everything as one answer, for example for a weekly review by an agent.
 

@@ -30,12 +30,13 @@
         "description": "The setting that your controller has now. Past nights count from the day it was set. You can add older settings after the setup.",
         "data": {
           "design_flow": "Flow temperature on the coldest day",
-          "start": "Set on",
+          "start": "In use since",
           "spread": "Difference between flow and return"
         },
         "data_description": {
           "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
-          "spread": "Read both at the boiler on a cold day. 5 K is usual."
+          "spread": "Read both at the boiler on a cold day. 5 K is usual.",
+          "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day."
         }
       },
       "sensors": {
@@ -122,7 +123,7 @@
           "title": "Heating curve",
           "description": "The setting of your controller. Add a new one each time you change it.",
           "data": {
-            "start": "Set on",
+            "start": "In use since",
             "design_flow": "Flow temperature on the coldest day",
             "offset": "Parallel shift",
             "spread": "Difference between flow and return"
@@ -130,13 +131,14 @@
           "data_description": {
             "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
             "offset": "How many K the whole flow curve is moved up. Mostly 0.",
-            "spread": "Read both at the boiler on a cold day. 5 K is usual."
+            "spread": "Read both at the boiler on a cold day. 5 K is usual.",
+            "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day."
           }
         },
         "reconfigure": {
           "title": "Heating curve",
           "data": {
-            "start": "Set on",
+            "start": "In use since",
             "design_flow": "Flow temperature on the coldest day",
             "offset": "Parallel shift",
             "spread": "Difference between flow and return"
@@ -144,7 +146,8 @@
           "data_description": {
             "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
             "offset": "How many K the whole flow curve is moved up. Mostly 0.",
-            "spread": "Read both at the boiler on a cold day. 5 K is usual."
+            "spread": "Read both at the boiler on a cold day. 5 K is usual.",
+            "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day."
           }
         }
       },
@@ -215,6 +218,19 @@
       },
       "room_needed_flow": {
         "name": "{room} needed flow temperature"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "ready": "Ready",
+          "collecting": "Collecting nights",
+          "no_water": "Heating curve missing",
+          "no_data": "A sensor gives no data"
+        }
+      },
+      "room_nights": {
+        "name": "{room} good nights",
+        "unit_of_measurement": "nights"
       }
     }
   },
