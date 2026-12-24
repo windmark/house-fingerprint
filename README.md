@@ -3,3 +3,84 @@
 > **Disclaimer:** This project is vibe coded and just for fun. I do have long experience in software engineering.
 
 A Home Assistant integration that measures how much heating each room needs, and what a renovation really changed.
+
+<img src="docs/images/card.png" width="390" alt="The card: needed flow temperature, each room at a chosen flow temperature, and the effect of new windows">
+
+It answers three questions from data that you already record:
+
+- **Which room sets my flow temperature?** And what does the house need on the coldest day?
+- **What happens with cooler water?** Move the slider and see the temperature that each room gets.
+- **What did the new windows change?** Compare the nights before and after, in the same weather.
+
+> [!IMPORTANT]
+> The "before" can be recorded only before the work starts. If you plan a renovation, set this up now.
+
+## What you need
+
+- Home Assistant 2026.9 or newer.
+- A thermometer in each room, and one or more outside.
+- The flow temperature of the heating, from a sensor or from the heating curve that is set at your controller.
+- Radiators. Floor heating is slower and follows another formula, so its results are not reliable.
+
+Optional:
+
+- The demand of each valve in %. Nights with a closed valve then do not count.
+- A meter for heat or gas. Without a meter sensor, type in your gas meter about once a week.
+
+## Install
+
+1. In HACS, add `https://github.com/windmark/house-fingerprint` as a custom repository of the type Integration.
+2. Download **House Fingerprint** and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration** and select **House Fingerprint**.
+4. Select your thermometers. Each one becomes a room with the name of its area.
+5. If you have no flow temperature sensor, select **Add heating curve**. Add one for each setting that you used, with the day you set it. Past nights then count too.
+6. Add the card **House Fingerprint** to a dashboard.
+
+## Use
+
+### Rooms
+
+A room needs 10 good nights. A night is good if it is cold, the heating is on and the room temperature is steady.
+
+Set the target temperature of each room. A room that you keep cool on purpose must not set the flow temperature of the whole house.
+
+Open the valves of the rooms that you want to measure. A closed valve looks like a small radiator.
+
+### Changes
+
+Select **Add change** for work such as new windows, insulation or a heat pump. Set the first and the last day. If a room gets a new radiator, select it there.
+
+After the work, the card compares nights with the same outdoor temperature. It says "No clear change" if the difference is smaller than the error.
+
+Do you plan to add a flow temperature sensor? Add it **before** the work starts. A calculated and a measured flow temperature are never compared.
+
+### Whole house
+
+Type in the gas meter in the card, or use the action `house_fingerprint.add_meter_reading` for readings from the past. A heat meter or gas meter sensor in the settings gives a result sooner.
+
+The heat loss in W/K is the best proof for windows and insulation, because radiators have no influence on it.
+
+### Automations and agents
+
+| Sensor                       | Meaning                                             |
+| ---------------------------- | --------------------------------------------------- |
+| Needed flow temperature      | For the house and for each room, on the coldest day |
+| Limiting room                | The room that needs the hottest water               |
+| Heat loss                    | Of the whole house, in W/K                          |
+| Heat load on the coldest day | Of the whole house, in kW, with hot water           |
+
+The action `house_fingerprint.get_results` returns everything as one answer, for example for a weekly review by an agent.
+
+If you also use [Solar Energy Insights](https://github.com/windmark/ha-solar-energy-insights), its Scenario lab starts from the measured heat loss and flow temperature.
+
+## How it works
+
+At night there is no sun, so the heat from the radiator equals the heat that the room loses. This balance gives one number for each night: the size of the radiator against the heat loss of the room. [docs/design.md](docs/design.md) explains the method, its errors and its limits.
+
+The results are calculated from the long-term statistics, once a day at 07:00. No data leaves your home. The integration only reads. It never controls your heating.
+
+This is not a heat load calculation by a professional. Use it to ask better questions.
+
+## Develop
+
+See [AGENTS.md](AGENTS.md).
