@@ -23,6 +23,14 @@
     return low;
   };
 
+  // How many times larger the radiator must be to hold the target at this flow
+  const radiatorFactor = (room, flow, outdoor) => {
+    const lift = flow - room.half_spread - room.target;
+    return lift > 0
+      ? (room.target - outdoor - FREE_HEAT) / room.ratio / lift ** EXPONENT
+      : Infinity;
+  };
+
   const esc = (text) =>
     String(text).replace(
       /[&<>"']/g,
@@ -49,6 +57,8 @@
     p { margin: 0; line-height: 1.45; }
     section + section { margin-top: 18px; padding-top: 16px;
       border-top: 1px solid var(--divider-color, #ddd); }
+    .note { margin-top: 10px; }
+    .rooms { margin-top: 6px; }
     .soft { color: var(--secondary-text-color, #666); font-size: 0.92em; }
     .big { font-size: 2.6em; font-weight: 500; line-height: 1.1; margin: 2px 0 4px;
       font-variant-numeric: tabular-nums; }
@@ -88,7 +98,7 @@
       background: var(--primary-color, #03a9f4);
       color: var(--text-primary-color, #fff); }
     input[type="datetime-local"] { -webkit-appearance: none; appearance: none;
-      text-align: left; color-scheme: light dark; }
+      text-align: left; }
     .buttons { display: flex; gap: 8px; }
     details { margin-top: 12px; }
     summary { min-height: 32px; cursor: pointer;
@@ -127,13 +137,20 @@
       year: "numeric",
     });
   const reading = (value) =>
-    value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+    value.toLocaleString(undefined, {
+      maximumFractionDigits: 3,
+      // A dot between thousands would be taken for a decimal point if typed.
+      useGrouping: false,
+    });
 
   // The bar runs from a cold room to a hot one.
   const LOW = 5;
   const HIGH = 25;
   const share = (t) =>
     Math.min(100, Math.max(0, ((t - LOW) / (HIGH - LOW)) * 100));
+
+  const isCold = (room, flow, outdoor) =>
+    roomAt(room.ratio, flow, outdoor, room.half_spread) < room.target - 0.25;
 
   const roomRow = (room, flow, outdoor) => {
     if (room.needed_flow === undefined) {
@@ -145,49 +162,85 @@
         }</div>`;
     }
     const got = roomAt(room.ratio, flow, outdoor, room.half_spread);
-    const cold = got < room.target - 0.25;
+    const cold = isCold(room, flow, outdoor);
+    const factor = radiatorFactor(room, flow, outdoor);
+    const larger =
+      !cold || factor < 1.05 || factor > 5
+        ? ""
+        : `, or a radiator ${num(factor, 1)}\u00a0×\u00a0as strong`;
     return `<div class="room ${cold ? "cold" : ""}">
       <span>${esc(room.name)}</span><b>${num(got, 1)} °C</b>
       <div class="bar"><i style="width:${share(got)}%"></i>
         <u style="left:${share(room.target)}%"></u></div>
-      <span class="soft">Needs ${num(room.needed_flow)} °C water for ${num(
+      <span class="soft">Needs ${room.held_back ? "at most " : ""}${num(
+        room.needed_flow,
+      )} ± ${num(room.needed_flow_error)} °C water for ${num(
         room.target,
         room.target % 1 ? 1 : 0,
-      )} °C${
-        room.outdated ? ", measured before the last change" : ""
+      )} °C${larger}${
+        room.outdated ? ". Measured before the last change" : ""
       }</span></div>`;
   };
 
-  const effect = (c) => {
+  const percent = (x) =>
+    `${num(Math.abs(x * 100))} % ${x < 0 ? "less" : "more"}`;
+
+  // what: the heat that a room loses, or that the house needs
+  const effect = (c, what) => {
     if (c.heat_loss === null)
       return `<span class="soft">Waiting for similar weather</span>`;
     const flow =
-      c.flow_before === null
+      c.flow_before === null || !(c.clear || c.changed_room)
         ? ""
         : `${num(c.flow_before)} → ${num(c.flow_after)} °C water`;
     // With another radiator, the balance no longer tells the heat loss alone.
     if (c.changed_room)
       return `<span>${flow}<br><span class="soft">Heat loss unknown: the radiator or valve changed</span></span>`;
-    const words = c.clear
-      ? `${num(Math.abs(c.heat_loss * 100))} % ${
-          c.heat_loss < 0 ? "less" : "more"
-        } heat lost`
-      : "No clear change";
-    return `<span>${words}<br><span class="soft">± ${num(c.error * 100)} %${
-      flow && `, ${flow}`
-    }</span></span>`;
+    if (!c.clear)
+      return `<span>Cannot tell yet<br><span class="soft">between ${percent(
+        Math.max(-1, c.heat_loss - c.error),
+      )} and ${percent(c.heat_loss + c.error)}</span></span>`;
+    return `<span>${percent(c.heat_loss)} ${what}<br><span class="soft">± ${num(
+      c.error * 100,
+    )} %${flow && `, ${flow}`}</span></span>`;
+  };
+
+  // Why a finished change has no result yet, or never will
+  const waitingFor = (r, c) => {
+    const needed = r.rooms[0]?.nights_needed ?? 10;
+    const nights = Math.max(0, ...r.rooms.map((x) => x.nights));
+    const weeks = r.house.periods_needed;
+    const lines = [
+      c.nights_before < needed
+        ? `Rooms: no comparison, because less than ${needed} nights before it had a known water temperature.`
+        : `Rooms: ${Math.min(
+            nights,
+            needed,
+          )} of ${needed} cold nights after it.`,
+      c.periods_before < weeks
+        ? `Whole house: no comparison, because less than ${weeks} cold gas or meter periods were recorded before it.`
+        : `Whole house: ${Math.min(
+            r.house.periods,
+            weeks,
+          )} of ${weeks} cold weeks after it.`,
+    ];
+    const possible = c.nights_before >= needed || c.periods_before >= weeks;
+    if (r.mild && possible) lines.push("This goes on when it gets cold.");
+    return lines.join("<br>");
   };
 
   const changesPart = (r) => {
     const groups = new Map();
-    const add = (name, c) => {
+    const add = (name, c, what) => {
       const key = c.changes.join(" + ");
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(`<li><span>${esc(name)}</span>${effect(c)}</li>`);
+      groups
+        .get(key)
+        .push(`<li><span>${esc(name)}</span>${effect(c, what)}</li>`);
     };
-    r.house.comparisons.forEach((c) => add("Whole house", c));
+    r.house.comparisons.forEach((c) => add("Whole house", c, "heat needed"));
     r.rooms.forEach((room) =>
-      room.comparisons.forEach((c) => add(room.name, c)),
+      room.comparisons.forEach((c) => add(room.name, c, "heat lost")),
     );
     const seen = new Set(
       [r.house, ...r.rooms].flatMap((x) =>
@@ -202,9 +255,7 @@
       .map((c) => {
         const ready = r.rooms.filter((x) => x.nights >= x.nights_needed).length;
         const state = c.done
-          ? `Done. Now it needs ${
-              r.rooms[0]?.nights_needed ?? 10
-            } cold nights to compare.`
+          ? waitingFor(r, c)
           : c.started
             ? "The work goes on. Nights do not count until it is done."
             : `Planned. The nights before it are recorded: ${ready} of ${plural(
@@ -214,6 +265,12 @@
         return `<h3>${esc(c.name)}</h3><p class="soft">${state}</p>`;
       })
       .join("");
+    // A curve that was changed and not entered would look like better windows.
+    const last = r.changes.filter((c) => c.done).at(-1);
+    if (last && r.curve && r.curve.start < last.start)
+      html += `<p class="soft note">Is the heating curve still ${num(
+        r.curve.design_flow,
+      )} °C? If you changed it, add the new one in the settings. Without it, these results are wrong.</p>`;
     return (
       html ||
       `<h3>Before and after</h3><p class="soft">Do you plan new windows or a heat pump?
@@ -224,21 +281,37 @@
   // edited: the time of the saved reading that is in the form
   const housePart = (r, edited, listOpen) => {
     const h = r.house;
+    const progress = `<p class="soft">${Math.min(
+      h.periods,
+      h.periods_needed,
+    )} of ${h.periods_needed} cold weeks${
+      r.changes.some((c) => c.done) ? " since the last change" : ""
+    }${
+      h.periods > 1
+        ? `. The mildest and the coldest are ${num(h.spread, 1)} K apart, ${num(
+            h.spread_needed,
+          )} K is enough`
+        : ""
+    }.</p>`;
     const facts =
       h.heat_loss === undefined
         ? `<p class="soft">${
             h.has_meter
-              ? "Collecting mild and cold days from your meter."
-              : "Type in the gas meter about once a week. After 7 readings with mild and cold weeks, you see what the whole house loses."
-          }</p>`
+              ? "Collecting mild and cold weeks from your meter."
+              : "Type in the gas meter about once a week. From mild and cold weeks, you see what the whole house loses."
+          }</p>${progress}`
         : `<div class="facts"><div><b>${num(h.heat_loss)} W/K</b>
             <span class="soft">heat loss${
               h.outdated ? " before the last change" : ""
             }, ± ${num(h.heat_loss_error)}</span></div>
             <div><b>${num(h.heat_load, 1)} kW</b><span class="soft">at ${num(
               r.design_temperature,
-            )} °C, with hot water</span></div></div>`;
-    if (h.has_meter) return `<h3>Whole house</h3>${facts}`;
+            )} °C with hot water, ± ${num(
+              h.heat_load_error,
+              1,
+            )}</span></div></div>${h.outdated ? progress : ""}`;
+    if (h.has_meter && !h.readings.length)
+      return `<h3>Whole house</h3>${facts}`;
     const current = h.readings.find((x) => x.time === edited);
     const now = localInput(Date.now() / 1000);
     const form = `<form><label>Gas meter in m³
@@ -280,6 +353,7 @@
 
   class HouseFingerprintCard extends HTMLElement {
     static roomAt = roomAt;
+    static radiatorFactor = radiatorFactor;
     static getStubConfig = () => ({});
     static getConfigForm = () => ({
       schema: [
@@ -368,21 +442,36 @@
       const limit = known.find((x) => x.id === r.limiting_room_id);
       const onSlider = root.activeElement?.id === "flow";
 
+      const open = r.rooms.length - known.length;
       const head = limit
         ? `<p>On a ${cold} day, your house needs</p>
           <div class="big">${num(r.needed_flow)} °C <small>water, ± ${num(
             r.needed_flow_error,
           )}</small></div>
-          <p>${esc(limit.name)} sets this.</p>
+          <p>${esc(limit.name)} sets this.${
+            limit.held_back
+              ? " It may do with less: the valve of this room seems to hold back, or the water is cooler than the heating curve says."
+              : ""
+          }</p>
+          ${
+            open
+              ? `<p>${known.length} of ${plural(
+                  r.rooms.length,
+                  "room",
+                )} measured. Another one can need more.</p>`
+              : ""
+          }
           <p class="soft">From ${plural(
             limit.fit_nights,
             "night",
-          )}, the coldest at ${num(limit.coldest_night, 1)} °C${
+          )}, the coldest day at ${num(limit.coldest_night, 1)} °C${
             limit.outdated ? ", all before the last change" : ""
           }.</p>`
         : `<p>${esc(r.detail)}</p><p class="soft">${
             r.knows_flow
-              ? "Only nights after the day that you entered for the heating curve count."
+              ? r.curve
+                ? "Only nights after the day that you entered for the heating curve count."
+                : ""
               : "Do this in the settings of House Fingerprint. Past nights count too."
           }</p>`;
 
@@ -392,7 +481,7 @@
           <input id="flow" type="range" min="${Math.min(30, this._flow)}"
             max="${Math.max(75, this._flow)}" step="1" value="${
               this._flow
-            }"><div class="rooms"></div>`
+            }"><p class="soft sum"></p><div class="rooms"></div>`
         : `<div class="rooms"></div>`;
 
       root.innerHTML = `<style>${STYLE}</style><ha-card>
@@ -407,6 +496,10 @@
         }
       </ha-card>`;
       this._drawRooms();
+      // The calendar icon of the date field follows the theme, not the system.
+      root.host.style.colorScheme = this._hass.themes?.darkMode
+        ? "dark"
+        : "light";
       const slider = root.querySelector("#flow");
       slider?.addEventListener("input", () => {
         this._sliding = true;
@@ -459,6 +552,15 @@
     _drawRooms() {
       const r = this._report;
       const need = (x) => x.needed_flow ?? -1;
+      const known = r.rooms.filter((x) => x.needed_flow !== undefined);
+      const cold = known.filter((x) =>
+        isCold(x, this._flow, r.design_temperature),
+      ).length;
+      const sum = this.shadowRoot.querySelector(".sum");
+      if (sum)
+        sum.textContent = cold
+          ? `${cold} of ${plural(known.length, "room")} stay too cold.`
+          : "Warm enough for every measured room.";
       this.shadowRoot.querySelector(".rooms").innerHTML = [...r.rooms]
         .sort((a, b) => need(b) - need(a))
         .map((room) => roomRow(room, this._flow, r.design_temperature))

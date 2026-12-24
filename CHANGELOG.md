@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+**Make a backup before you update.** The settings are converted, and an older version cannot read them.
+
+### Added
+
+- The card shows how much stronger a radiator must be, how many rooms stay too cold, and why a change has no result yet.
+- A night setback can be entered with the heating curve.
+- Several flow, return and room sensors: add a new one after the old one, and the time before is kept.
+- The card says "at most" if a valve seems to hold a room back.
+- The heat load shows its error.
+- The answer to the weekly reminder can be corrected on the phone.
+
+### Changed
+
+- The whole house is compared by the heat it needs in the same weather and at the same room temperature. New windows show much sooner and more surely.
+- The heat of a room is taken from the whole day before the night, so a night setback no longer gives wrong results.
+- The errors of an entered heating curve are larger, and more honest.
+- After a new heating, the old heating curve no longer counts. Enter the new one.
+- A heat or gas meter sensor needs 6 weeks instead of 10 days.
+- The target of a new room starts at 20 °C or more.
+- "No clear change" is now "Cannot tell yet", with the range.
+- The weekly reminder pauses in warm weeks and after a new reading. A second reply no longer replaces the first one.
+
+### Fixed
+
+- The settings could be saved without an outdoor thermometer, and the integration stopped.
+- A temperature sensor without a unit stopped the setup.
+- A reading with a missing decimal point is refused.
+- A reply to the reminder during a restart was lost.
+- A heating curve from tomorrow made all sensors look silent.
+- A valve sensor without statistics is reported.
+- Winter gardens are not taken for outdoor places.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

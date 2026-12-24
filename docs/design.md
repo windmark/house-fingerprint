@@ -31,7 +31,7 @@ The method was selected with one winter of hourly data from a real house (1970, 
 
 ## Method: rooms
 
-On a calm night without sun, the heat from the radiator equals the heat that the room loses:
+Over a day, the heat from the radiator equals the heat that the room loses:
 
 ```
 K · (water − indoor)^1.3 = H · (indoor − outdoor − free)
@@ -47,18 +47,18 @@ ratio = (indoor − outdoor − free) / (water − indoor)^1.3
 
 A high ratio is good: the radiator is large for what the room loses.
 
-**Input for one night.** Hourly means from 00:00 to 06:00, from long-term statistics, which Home Assistant keeps forever.
+**Input for one night.** Hourly means from long-term statistics, which Home Assistant keeps forever. The room is measured from 00:00 to 06:00, without sun and with few disturbances. The water and the outdoor temperature are means of the 24 hours that end at 06:00, because the walls store the heat of the day. An earlier version used only the 6 hours. With a night setback of 5 K, it then needed 4.5 K too little water, and the end of the setback looked like a change of the heat loss in 9 of 10 simulated rooms.
 
-- `indoor`: mean of the room thermometer.
+- `indoor`: mean of the room thermometer in the 6 hours.
 - `outdoor`: mean of the coldest outdoor thermometer in each hour, because the sun warms a sensor and never cools it. An hour counts only if all of them have data. Otherwise, a sensor that is added or removed looks like another climate.
-- `water`: the mean of flow and return. There are three sources, the best one first:
+- `water`: the mean of flow and return, as the steady temperature that gives the same heat as the changing one. Up to 4 hours in which the flow is 8 K above its usual value do not count: the boiler heats the hot water tank. There are three sources, the best one first:
   - `both`: flow and return sensors,
   - `flow`: a flow sensor minus half of a usual 5 K spread,
-  - `curve`: the heating curve and the spread that were read at the controller.
+  - `curve`: the heating curve, the spread and the night reduction that were read at the controller. The first day of a curve does not count, because the hour of the change is not known.
 
 **A night counts only if:**
 
-- at least 5 of the 6 hours have data,
+- at least 5 of the 6 hours and 20 of the 24 hours have data,
 - the room temperature moves by 0.7 K or less, so that the balance is steady,
 - the room is at least 8 K warmer than outside, so that free heat is a small part,
 - the water is at least 6 K warmer than the room, so that the heating is on,
@@ -70,7 +70,9 @@ A high ratio is good: the radiator is large for what the room loses.
 
 **Extrapolation.** The design temperature is mostly far below the coldest night on record. In the test data the ratio changes by up to 1.5 % for each K outside. Thus the error of the needed flow temperature gets 1 % of the ratio for each K between the coldest night and the design temperature. The interface always shows the coldest night.
 
-**Water error.** The mean water temperature can be wrong by 0.5 K (`both`), 2 K (`flow`, the spread is unknown) or 2.5 K (`curve`, the entry and the model of the curve). This is part of the error of the needed flow temperature.
+**Water error.** The mean water temperature can be wrong by 0.5 K (`both`), 2 K (`flow`, the spread is unknown) or 4 K (`curve`: the entry, the shape of the curve, a boiler that averages its outdoor sensor, the spread). This is part of the error of the needed flow temperature. With all these faults in a simulation, the true flow temperature was inside the error in 96 % of the rooms.
+
+**A valve that holds back.** If the curve is lowered and the valve is open, the room gets cooler. If the room stays as it was, its valve has opened further, or the water did not follow the curve. Both make the radiator look too small. So if the nights of two curves that are at least 4 K apart differ by more than 12 % in their ratio, the result is shown as "at most". In a simulation, the difference was −3 to 11 % with open valves and about 20 % with throttled ones. From February to April, the sun in the walls gives the same picture, so these nights are left out. The result is also "at most" if the demand sensor shows that the valve closes on most days.
 
 ## Method: before and after
 
@@ -80,25 +82,34 @@ Rules for a fair comparison:
 
 - **Same weather.** Only nights in the outdoor range that both phases share are compared. Without this rule, a mild "before" and a cold "after" give a false change of up to 10 %.
 - **New heating or another source.** With the same source and the same heating, the water error is the same before and after, and cancels. A heat pump changes the water flow and the spread, and it has its own curve. Then the water errors of both sides are added to the error. The same applies if a curve is compared with a sensor. A change stores if the heating is new.
+- **An old curve ends with a new heating.** A curve from before a heat pump says nothing about its water. Without a new curve or a sensor, the nights after it do not count.
 - **Short phases are bridged.** Two changes in the same spring leave few and mild nights between them. If a phase cannot be compared with the one before it, it is compared with an earlier one, and the result shows all changes between them together.
 - **No claim without proof.** A change is "clear" only if it is larger than the 95 % error of the difference.
 
-**Free heat and cooler water.** After a heat pump is installed, the water is cooler and the radiators give less. Then free heat has a larger share, and a house that did not change looks up to 10 % better. A simulation showed this. Correcting for 2 K of free heat removes a part. For the rest, the error gets 2 % plus a quarter of the difference in radiator output between the phases. With this, the true value was inside the error in 98 % of 216 simulated before/after pairs. These pairs cover free heat and cooler water only. `tests/test_changes.py` covers a new spread, wrong curves and a change of the source.
+**Free heat and cooler water.** After a heat pump is installed, the water is cooler and the radiators give less. Then free heat has a larger share, and a house that did not change looks up to 10 % better. A simulation showed this. Correcting for 2 K of free heat removes a part. For the rest, and for neighbour rooms and habits that change, the error gets 5 % plus a quarter of the difference in radiator output between the phases. `tests/test_changes.py` covers a new spread, wrong curves and a change of the source. A setback or a curve that changes and is not entered still looks like a change of the house.
 
-The result is the change of the heat loss, `before / after − 1`. This is correct only if the radiator and its valve are the same. A thermostatic valve throttles, so its removal looks like a larger radiator. A change stores which rooms get a new radiator or lose their valve. For them, only the needed flow temperature is compared.
+The result is the change of the heat loss, `before / after − 1`. This is correct only if the radiator and its valve are the same. A thermostatic valve throttles, so its removal looks like a larger radiator. A change stores which rooms get a new radiator, or had a valve that was often closed. For them, only the needed flow temperature is compared.
 
 ## Method: house
 
 With a heat meter, a gas meter or manual gas readings, a line through heat power against outdoor temperature gives:
 
 - the slope: the heat loss of the whole house in W/K,
-- the value at the design temperature: the heat load in kW, with hot water included.
+- the value at the design temperature: the heat load in kW, with hot water included. Its error covers only the scatter of the periods, not the heat from 1 m³ of gas.
 
-Radiators have no influence on this. It is the best proof for windows and insulation.
+**Before and after.** The slope is a weak proof: with 20 weekly readings before and 26 after, its error was ±28 % in a simulation. So the comparison uses the heat at the same outdoor temperature. Three steps make it fair:
 
-A meter sensor gives one point per day. A day counts only if the meter also has data on the day before and after it, because Home Assistant puts all the heat of a gap on one day. If there is more than one meter, all meters that the phase has must be there. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count, and at most 10 % of the days of a period may be warmer. A gap between two readings that has a summer in it does not count. A fit needs 10 days or 6 reading periods, and 5 K between the coldest and the mildest.
+1. The heat for hot water is subtracted. It is what the meter shows in warm periods, or 0.4 kW. Both phases use the same, lower value: in a cool spring, the warm weeks still have some heating in them.
+2. The rest is converted to rooms with 20 °C, with the mean of the rooms that were measured in all periods of both phases. Without this, rooms that are 1 K warmer look like 7 % more heat loss.
+3. Each phase gets a line. The two lines are compared at the mean outdoor temperature of the weather that both phases share.
 
-Gas in m³ is multiplied by the heat that the boiler delivers per m³ (default 9.5 kWh). An error in this factor scales the W/K, but not a before/after change with the same boiler. If the heat source changes, 15 % is added to the error, because the real value is between about 8.3 and 11 kWh. After a change from gas to a heat pump, the heat meter of the heat pump must be a heat output meter, not an electricity meter.
+The error gets 3 % for sun and habits. In simulated houses, a change of 10 % was found in 97 % of the runs, and an unchanged house gave a clear result in 0 % of them, or in 3 % with only 8 weeks before the change. The heat falls a little more than the W/K, because free heat stays the same: 20 % less heat loss gives about 23 % less heat. The result is thus called heat, not heat loss.
+
+Radiators and valves have no influence on this.
+
+A meter sensor gives one point for 7 days in a row. The walls follow the weather days later, so single days make the slope 7 % too small. A day counts only if the meter also has data on the day before and after it, because Home Assistant puts all the heat of a gap on one day. If there is more than one meter, all meters that the phase has must be there. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count, and at most 10 % of the days of a period may be warmer. A gap between two readings that has a summer in it does not count. A fit needs 6 periods, and 5 K between the coldest and the mildest.
+
+Gas in m³ is multiplied by the heat that the boiler delivers per m³ (default 9.5 kWh). An error in this factor scales the W/K, but not a before/after change with the same boiler and the same control. Hot bursts condense less than a steady curve, so a new control must be entered as new heating. If the heat source changes, 15 % is added to the error, because the real value is between about 8.3 and 11 kWh. After a change from gas to a heat pump, the heat meter of the heat pump must be a heat output meter, not an electricity meter.
 
 ## Architecture
 
@@ -116,6 +127,8 @@ manual readings ─────┘                                      └─> 
 - `reminder.py`: if turned on, a weekly notification to the phone app. A reply goes through `add_meter_reading`, so the same checks apply.
 - `frontend/house-fingerprint-card.js`: one card, no build step.
 
+A sensor can be replaced: the settings take several flow, return and room sensors, and a later one counts in the hours that both have. So the time before a heat pump is not lost.
+
 Results are never stored. They are always calculated again from the statistics, so a better method also improves old results. Only the manual readings are stored. A repair issue names sensors that gave no statistics for 3 days, for example after a rename.
 
 ## Proof
@@ -126,8 +139,10 @@ Results are never stored. They are always calculated again from the statistics, 
 ## Known limits
 
 - A fixed value for free heat is only roughly right for a room with much sun or many people.
-- A heating curve that is lower at night must be entered with its night value.
-- A valve without a demand sensor that throttles in all nights looks like a small radiator.
+- A night setback in a heating curve must be entered. From a set room temperature, its size in K of water is only a guess.
+- Works in the same warm season get one result together.
+- A gas meter that was replaced starts at a lower number. Such a reading is refused.
+- A valve that throttles looks like a small radiator. The demand sensor of a valve does not always show it, and the check above needs two heating curves.
 - Heat from neighbour rooms counts as heat from the radiator.
 - Wind is not used.
 - A calculated flow temperature is only as good as the curve that was entered.

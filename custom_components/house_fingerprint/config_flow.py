@@ -32,6 +32,7 @@ from .const import (
     CONF_METERS,
     CONF_MORE_ROOMS,
     CONF_NEW_HEATING,
+    CONF_NIGHT_REDUCTION,
     CONF_OFFSET,
     CONF_OUTDOOR,
     CONF_PHONES,
@@ -92,8 +93,8 @@ def _number(low: float, high: float, step: float, unit: str) -> vol.All:
 HOUSE = {
     vol.Required(CONF_OUTDOOR): _sensors("temperature", multiple=True),
     vol.Required(CONF_DESIGN, default=DEFAULT_DESIGN): _number(-40, 10, 0.1, "°C"),
-    vol.Optional(CONF_FLOW): _sensors("temperature"),
-    vol.Optional(CONF_RETURN): _sensors("temperature"),
+    vol.Optional(CONF_FLOW): _sensors("temperature", multiple=True),
+    vol.Optional(CONF_RETURN): _sensors("temperature", multiple=True),
     vol.Optional(CONF_METERS): _sensors("energy", "gas", multiple=True),
     vol.Required(CONF_GAS_FACTOR, default=DEFAULT_GAS_FACTOR): _number(
         1, 15, 0.1, "kWh/m³"
@@ -105,6 +106,7 @@ CURVE = {
     ),
     vol.Required(CONF_START): sel.DateSelector(),
     vol.Required(CONF_SPREAD, default=DEFAULT_SPREAD): _number(0, 30, 0.5, "K"),
+    vol.Required(CONF_NIGHT_REDUCTION, default=0): _number(0, 30, 0.5, "K"),
 }
 
 
@@ -140,7 +142,7 @@ def _setup_schema(found: list[Thermometer]) -> vol.Schema:
 ROOM_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): sel.TextSelector(),
-        vol.Required(CONF_TEMPERATURE): _sensors("temperature"),
+        vol.Required(CONF_TEMPERATURE): _sensors("temperature", multiple=True),
         vol.Required(CONF_TARGET, default=DEFAULT_TARGET): _number(10, 28, 0.5, "°C"),
         vol.Optional(CONF_DEMAND): sel.EntitySelector(
             sel.EntitySelectorConfig(domain=Platform.SENSOR)
@@ -219,7 +221,7 @@ def _subentry(kind: str, title: str, data: dict[str, Any]) -> ConfigSubentryData
 class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
     """The rooms first, then the heating water."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self) -> None:
         self._house: dict[str, Any] = {}
@@ -278,7 +280,7 @@ class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="sensors",
                 data_schema=self.add_suggested_values_to_schema(
-                    schema, {k: v for k, v in found.items() if v}
+                    schema, {k: [v] for k, v in found.items() if v}
                 ),
             )
         self._house |= user_input
@@ -327,16 +329,19 @@ class HouseOptionsFlow(OptionsFlow):
         errors = {}
         if user_input is not None:
             reminder = user_input[CONF_REMINDER]
-            if not reminder[CONF_ENABLED] or reminder.get(CONF_PHONES):
+            if not user_input[CONF_OUTDOOR]:
+                errors[CONF_OUTDOOR] = "no_outdoor"
+            elif reminder[CONF_ENABLED] and not reminder.get(CONF_PHONES):
+                errors["base"] = "no_phones"
+            else:
                 return self.async_create_entry(data=user_input)
-            errors["base"] = "no_phones"
         saved = self.config_entry.options.get(CONF_REMINDER, {})
         reminder_schema = _reminder_schema(self.hass, saved.get(CONF_PHONES, []))
         schema = vol.Schema(
             {
                 **HOUSE,
                 vol.Required(CONF_REMINDER): section(
-                    reminder_schema, {"collapsed": not errors}
+                    reminder_schema, {"collapsed": "base" not in errors}
                 ),
             }
         )
@@ -405,6 +410,11 @@ class RoomFlow(_SubentryFlow):
     def _schema(self) -> vol.Schema:
         return ROOM_SCHEMA
 
+    def _errors(self, data: Mapping[str, Any]) -> dict[str, str]:
+        if not data[CONF_TEMPERATURE]:
+            return {CONF_TEMPERATURE: "no_thermometer"}
+        return {}
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -439,4 +449,11 @@ class ChangeFlow(_SubentryFlow):
         # ISO dates sort as text.
         if data[CONF_END] < data[CONF_START]:
             return {CONF_END: "end_before_start"}
-        return {}
+        same = [
+            s.subentry_id
+            for s in self._get_entry().subentries.values()
+            if s.subentry_type == SUBENTRY_CHANGE
+            and s.title == data[CONF_NAME]
+            and s.subentry_id != self.context.get("subentry_id")
+        ]
+        return {CONF_NAME: "same_name"} if same else {}

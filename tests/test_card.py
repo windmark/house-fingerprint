@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.house_fingerprint.core import room_at
+from custom_components.house_fingerprint.core import flow_for, room_at
 
 CARD = (
     Path(__file__).parents[1]
@@ -19,8 +19,18 @@ globalThis.window = globalThis;
 globalThis.customElements = { define: (_, card) => (globalThis.Card = card) };
 require(process.argv[1]);
 const cases = JSON.parse(process.argv[2]);
-console.log(JSON.stringify(cases.map((c) => Card.roomAt(...c))));
+console.log(JSON.stringify(cases.map((c) => Card[process.argv[3]](...c))));
 """
+
+
+def run(function, cases):
+    out = subprocess.run(
+        ["node", "-e", RUN, str(CARD), json.dumps(cases), function],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(out.stdout)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
@@ -32,11 +42,12 @@ def test_room_temperature_matches_the_core():
         for outdoor in (-14, 5)
         for half in (0.5, 2.5, 5)
     ]
-    out = subprocess.run(
-        ["node", "-e", RUN, str(CARD), json.dumps(cases)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    expected = [room_at(*case) for case in cases]
-    assert json.loads(out.stdout) == pytest.approx(expected)
+    assert run("roomAt", cases) == pytest.approx([room_at(*case) for case in cases])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_a_stronger_radiator_holds_the_target():
+    room = {"ratio": 0.31, "half_spread": 2.5, "target": 20}
+    (factor,) = run("radiatorFactor", [(room, 45, -14)])
+    assert factor > 1
+    assert flow_for(0.31 * factor, 20, -14, 2.5) == pytest.approx(45)
