@@ -13,7 +13,8 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.house_fingerprint.const import DOMAIN
-from tests.conftest import NOW
+from tests.conftest import NOW, START, record_means
+from tests.simulation import weather
 
 PHONE = "mobile_app_my_phone"
 OUT = "sensor.outside_temperature"
@@ -80,11 +81,47 @@ async def test_it_asks_once_a_week_and_saves_the_reply(home, freezer):
     await answer(home, "22 900,5 m³", button["action"])
     assert max(entry.runtime_data.readings.values()) == 22900.5
     assert sent[-1].data["message"].startswith("Saved: 22900.5 m³. That is 7.")
-    assert "actions" not in sent[-1].data["data"]
+    (button,) = sent[-1].data["data"]["actions"]
+    assert button["title"] == "Correct it"
     assert sent[-1].data["data"]["tag"] == sent[0].data["data"]["tag"]
 
 
-@pytest.mark.parametrize("text", ("", None, "nan", "-5", "22.800,5", "hello", "100"))
+async def test_a_second_phone_does_not_change_the_reading(home):
+    sent = async_mock_service(home, "notify", PHONE)
+    entry = await set_up(home, reminder=weekly())
+    await add(home, 22800, 6)
+    await answer(home, "22880")
+    await answer(home, "22881")
+    assert sorted(entry.runtime_data.readings.values()) == [22800, 22880]
+    assert sent[-1].data["message"].startswith("Already saved: 22880 m³")
+    (button,) = sent[-1].data["data"]["actions"]
+    await add(home, 22810, 5)
+    await answer(home, "22881", button["action"])
+    assert sorted(entry.runtime_data.readings.values()) == [22800, 22810, 22881]
+    assert sent[-1].data["message"].startswith("Saved: 22881 m³. That is 14.")
+
+
+async def test_no_question_after_a_new_reading(home, freezer):
+    sent = async_mock_service(home, "notify", PHONE)
+    await set_up(home, reminder=weekly())
+    await add(home, 22800, 0)
+    await at_ten(home, freezer, TOMORROW)
+    assert not sent
+    await at_ten(home, freezer, TOMORROW + timedelta(days=7))
+    assert len(sent) == 1
+
+
+async def test_no_question_in_warm_weeks(home, freezer):
+    sent = async_mock_service(home, "notify", PHONE)
+    await record_means(home, {OUT: weather(START, 62, 20)})
+    await set_up(home, reminder=weekly())
+    await at_ten(home, freezer, TOMORROW)
+    assert not sent
+
+
+@pytest.mark.parametrize(
+    "text", ("", None, "nan", "-5", "22.800,5", "hi", "100", "228000")
+)
 async def test_a_wrong_reply_is_asked_again(home, text):
     sent = async_mock_service(home, "notify", PHONE)
     entry = await set_up(home, reminder=weekly())
@@ -92,6 +129,8 @@ async def test_a_wrong_reply_is_asked_again(home, text):
     await answer(home, text)
     assert list(entry.runtime_data.readings.values()) == [22800]
     assert sent[-1].data["data"]["actions"]
+    if text == "228000":
+        assert "m³ a day" in sent[-1].data["message"]
     if text == "100":
         assert "the meter showed 22800 m³" in sent[-1].data["message"]
 
@@ -121,6 +160,9 @@ async def test_the_settings(home, freezer):
     entry = await set_up(home)
     options = home.config_entries.options
     flow = await options.async_init(entry.entry_id)
+    empty = HOUSE | {"outdoor_sensors": [], "reminder": weekly()}
+    refused = await options.async_configure(flow["flow_id"], empty)
+    assert refused["errors"] == {"outdoor_sensors": "no_outdoor"}
     refused = await options.async_configure(
         flow["flow_id"], HOUSE | {"reminder": weekly(phones=[])}
     )

@@ -6,6 +6,7 @@ import logging
 from collections import Counter, defaultdict
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from statistics import fmean
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -32,6 +33,7 @@ from .const import (
     CONF_GAS_FACTOR,
     CONF_METERS,
     CONF_NEW_HEATING,
+    CONF_NIGHT_REDUCTION,
     CONF_OFFSET,
     CONF_OUTDOOR,
     CONF_RETURN,
@@ -60,7 +62,9 @@ SILENT = timedelta(days=3)
 SILENT_ISSUE = "silent_sensors"
 
 
-def readings_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, float]]:
+def readings_store(
+    hass: HomeAssistant, entry_id: str
+) -> Store[dict[str, float | None]]:
     return Store(hass, 1, f"{DOMAIN}.{entry_id}.readings")
 
 
@@ -74,7 +78,12 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
 
     async def _async_setup(self) -> None:
         stored = await self._store.async_load() or {}
-        self.readings = {int(time): value for time, value in stored.items()}
+        self.readings = {
+            int(time): value
+            for time, value in stored.items()
+            # Before 0.8, an infinite value could be saved.
+            if value is not None
+        }
 
     async def async_save_readings(self, readings: Readings) -> None:
         self.readings = readings
@@ -109,23 +118,22 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
             s for s in self.config_entry.subentries.values() if s.subentry_type == kind
         ]
 
-    def _hourly(
-        self, entity_id: str | None, start: datetime = EVER
-    ) -> dict[int, float]:
-        if not entity_id:
-            return {}
+    def _hourly(self, entity_ids: list[str]) -> dict[int, float]:
+        """The hourly means. With more than one sensor, a later one took the
+        place of the one before it."""
         rows = statistics_during_period(
             self.hass,
-            start,
+            EVER,
             None,
-            {entity_id},
+            set(entity_ids),
             "hour",
             {"temperature": UnitOfTemperature.CELSIUS},
             {"mean"},
-        ).get(entity_id, [])
+        )
         return {
             int(row["start"]): mean
-            for row in rows
+            for entity_id in entity_ids
+            for row in rows.get(entity_id, [])
             if (mean := row.get("mean")) is not None
         }
 
@@ -203,6 +211,7 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                 float(s.data[CONF_DESIGN_FLOW]),
                 float(s.data.get(CONF_OFFSET, 0)),
                 float(s.data.get(CONF_SPREAD, DEFAULT_SPREAD)),
+                float(s.data.get(CONF_NIGHT_REDUCTION, 0)),
             )
             for s in self._subentries(SUBENTRY_CURVE)
         ]
@@ -222,33 +231,52 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         silent: list[str] = []
         recent = (dt_util.utcnow() - SILENT).timestamp()
 
-        def read(entity_id: str | None, start: datetime = EVER) -> dict[int, float]:
-            hourly = self._hourly(entity_id, start)
-            if entity_id and max(hourly, default=0) < recent:
-                silent.append(entity_id)
+        def read(entity_ids: list[str]) -> dict[int, float]:
+            hourly = self._hourly(entity_ids) if entity_ids else {}
+            if entity_ids and max(hourly, default=0) < recent:
+                silent.append(entity_ids[-1])
             return hourly
 
-        outdoor = self._outdoor([read(e) for e in options[CONF_OUTDOOR]])
-        flow = read(options.get(CONF_FLOW))
-        back = read(options.get(CONF_RETURN))
-        starts = [dt_util.start_of_local_day(c.start) for c in curves]
-        if flow:
-            starts.append(dt_util.utc_from_timestamp(min(flow)))
+        outdoor = self._outdoor([read([e]) for e in options[CONF_OUTDOOR]])
+        flow = read(options.get(CONF_FLOW, []))
+        back = read(options.get(CONF_RETURN, []))
+        renewed = [c.start for c in changes if c.new_heating]
+        usable = [c for c in curves if not core.is_renewed(c, renewed, today)]
+        # The one in use, or else the first one to come
+        current = max(
+            (c for c in usable if c.start <= today),
+            key=lambda c: c.start,
+            default=min(usable, key=lambda c: c.start, default=None),
+        )
+        starts = [dt_util.start_of_local_day(c.start).timestamp() for c in curves]
+        first = min([*starts, *flow], default=0)
+        first_day = datetime.fromtimestamp(first, tz).date()
 
         rooms = []
+        indoor: dict[str, dict[date, float]] = {}
         for entry in self._subentries(SUBENTRY_ROOM):
+            hourly = read(entry.data[CONF_TEMPERATURE])
+            indoor[entry.subentry_id] = core.by_date(hourly, tz)
+            valve = entry.data.get(CONF_DEMAND)
+            demand = self._hourly([valve]) if valve else {}
+            # One that stopped can be gone with its valve. One that never had
+            # any statistics is a mistake.
+            if valve and not demand:
+                silent.append(valve)
             judged = (
                 core.judge_nights(
-                    read(entry.data[CONF_TEMPERATURE], min(starts)),
+                    # A night needs the whole day before it.
+                    {h: t for h, t in hourly.items() if h >= first - 48 * core.HOUR},
                     outdoor,
                     flow,
                     back,
-                    self._hourly(entry.data.get(CONF_DEMAND), min(starts)),
+                    demand,
                     curves,
                     design,
                     tz,
+                    renewed,
                 )
-                if starts
+                if starts or flow
                 else {}
             )
             swapped = {
@@ -256,18 +284,33 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                 for s in change_entries
                 if entry.subentry_id in s.data.get(CONF_CHANGED_ROOMS, [])
             }
+            judged = {day: night for day, night in judged.items() if day >= first_day}
             rooms.append(_room(entry, judged, changes, swapped, phase, design))
 
         heat, silent_meters = self._heat_by_day(changes)
-        house = self._house(heat, outdoor, readings, changes, phase, design)
+        house = self._house(heat, outdoor, readings, changes, phase, indoor)
+        week_ago = (dt_util.utcnow() - timedelta(days=7)).timestamp()
+        week = [t for hour, t in outdoor.items() if hour >= week_ago]
         report = {
             "silent_sensors": silent + silent_meters,
             "design_temperature": design,
-            "knows_flow": bool(starts),
+            "knows_flow": bool(flow) or current is not None,
+            # What the results assume, if no sensor measures the water
+            "curve": None if flow or not current else asdict(current),
+            "mild": bool(week) and fmean(week) >= core.HEATING_LIMIT,
             "phase": phase,
             "changes": [
-                asdict(c) | {"started": c.start <= today, "done": c.end < today}
-                for c in sorted(changes, key=lambda c: c.end)
+                asdict(c)
+                | {
+                    "started": c.start <= today,
+                    "done": c.end < today,
+                    # The most that was measured in one phase before it
+                    "nights_before": max(
+                        (n for r in rooms for n in r["phases"][: i + 1]), default=0
+                    ),
+                    "periods_before": max(house["phases"][: i + 1], default=0),
+                }
+                for i, c in enumerate(sorted(changes, key=lambda c: c.end))
             ],
             "rooms": rooms,
             **_limit(rooms),
@@ -282,26 +325,41 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         readings: Readings,
         changes: list[core.Change],
         phase: int,
-        design: float,
+        indoor: dict[str, dict[date, float]],
     ) -> Report:
+        design = float(self.config_entry.options[CONF_DESIGN])
         tz = dt_util.get_default_time_zone()
         factor = self.config_entry.options.get(CONF_GAS_FACTOR, DEFAULT_GAS_FACTOR)
-        # One kind of period in one fit: a day of a meter, or a manual reading.
-        meter = core.by_phase(core.meter_days(heat, outdoor, tz), changes)
+        # One kind of period in one fit: a week of a meter, or a manual reading.
+        meter_days = core.by_phase(core.meter_days(heat, outdoor, tz), changes)
+        meter = {p: core.weeks(days) for p, days in meter_days.items()}
         manual = core.by_phase(
             core.reading_periods(readings, factor, outdoor, tz), changes
         )
-        better = {p: d for p, d in meter.items() if core.fit_house(d, design)}
-        phases = dict(sorted((meter | manual | better).items()))
+        better = {
+            p: w for p, w in meter.items() if len(core.cold(w)) >= core.MIN_PERIODS
+        }
+        phases = {
+            p: core.with_rooms(periods, indoor)
+            for p, periods in sorted((meter | manual | better).items())
+        }
+        here = core.cold(phases.get(phase, []))
+        outside = [p.outdoor for p in here]
         report: Report = {
             "has_meter": bool(self.config_entry.options.get(CONF_METERS)),
-            "periods": len(phases.get(phase, [])),
+            "periods": len(here),
+            "periods_needed": core.MIN_PERIODS,
+            "spread": max(outside) - min(outside) if outside else 0.0,
+            "spread_needed": core.MIN_SPREAD,
+            "phases": [
+                len(core.cold(phases.get(p, []))) for p in range(len(changes) + 1)
+            ],
             "readings": [
                 {"time": time, "value": value}
                 for time, value in sorted(readings.items())
             ],
             "comparisons": [
-                _comparison(c) for c in core.compare_house(phases, changes, design)
+                _comparison(c) for c in core.compare_house(phases, changes)
             ],
         }
         for number, periods in reversed(phases.items()):
@@ -309,7 +367,11 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                 return (
                     report
                     | asdict(fit)
-                    | {"periods": len(periods), "outdated": number < phase}
+                    | {
+                        "periods": len(here),
+                        "fit_periods": fit.periods,
+                        "outdated": number < phase,
+                    }
                 )
         return report
 
@@ -338,14 +400,17 @@ def _room(
         and reason != "no_water"
         and core.phase_of(day, day, changes) == phase
     )
+    counts = [
+        max((len(g) for g in core.by_source(phases.get(p, []))), default=0)
+        for p in range(len(changes) + 1)
+    ]
     report: Report = {
         "id": entry.subentry_id,
         "name": entry.data[CONF_NAME],
         "target": target,
         # The nights of one source make a fit, so the largest group counts.
-        "nights": max(
-            (len(g) for g in core.by_source(phases.get(phase, []))), default=0
-        ),
+        "nights": counts[phase],
+        "phases": counts,
         "nights_needed": core.MIN_NIGHTS,
         "skipped": dict(skipped),
         "comparisons": [
@@ -365,6 +430,7 @@ def _room(
                 "fit_nights": fit.nights,
                 "coldest_night": fit.coldest,
                 "source": fit.source,
+                "held_back": fit.held_back,
             }
     return report
 
@@ -394,14 +460,20 @@ def _status(report: Report, today: date) -> Report:
     needed = core.MIN_NIGHTS
     if not report["knows_flow"]:
         status = "no_water"
-        detail = "Add the heating curve or a flow temperature sensor."
+        detail = (
+            "Add the heating curve of the new heating, or its flow sensor."
+            if any(c["new_heating"] and c["started"] for c in report["changes"])
+            else "Add the heating curve or a flow temperature sensor."
+        )
     elif report["silent_sensors"]:
         status = "no_data"
         detail = f"No data for 3 days from {', '.join(report['silent_sensors'])}."
     elif not ready:
         status = "collecting"
-        # Tonight ends tomorrow morning.
-        first = today + timedelta(days=max(1, needed - best))
+        # Tonight ends tomorrow morning. The first day of a curve does not count.
+        curve = report["curve"]
+        wait = max(0, (curve["start"] - today).days + 1) if curve else 0
+        first = today + timedelta(days=wait + max(1, needed - best))
         detail = (
             f"{best} of {needed} nights. "
             f"The first result can come on {first.day} {first:%B}."

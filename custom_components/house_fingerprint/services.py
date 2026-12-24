@@ -23,6 +23,8 @@ from .coordinator import FingerprintCoordinator
 ATTR_VALUE = "value"
 ATTR_TIME = "time"
 ATTR_REPLACES = "replaces"
+# No house burns more gas than this, in m³ a day. A missing decimal point does.
+MOST_GAS = 100.0
 
 
 def _coordinator(hass: HomeAssistant) -> FingerprintCoordinator:
@@ -79,6 +81,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
                         "date": f"{day.day} {day:%B %Y}",
                     },
                 )
+            if abs(v - value) > MOST_GAS * max(1.0, abs(t - time) / 86400):
+                rate = abs(v - value) / max(1.0, abs(t - time) / 86400)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="too_much_gas",
+                    translation_placeholders={"rate": f"{rate:.0f}"},
+                )
         await coordinator.async_save_readings(others | {time: value})
 
     async def remove_reading(call: ServiceCall) -> None:
@@ -105,7 +114,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         add_reading,
         schema=vol.Schema(
             {
-                vol.Required(ATTR_VALUE): vol.All(vol.Coerce(float), vol.Range(min=0)),
+                vol.Required(ATTR_VALUE): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=1e9)
+                ),
                 vol.Optional(ATTR_TIME): cv.datetime,
                 vol.Optional(ATTR_REPLACES): cv.datetime,
             }

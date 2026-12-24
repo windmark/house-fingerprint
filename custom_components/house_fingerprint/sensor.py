@@ -60,7 +60,7 @@ HOUSE = (
         value=lambda r: r["house"].get("heat_loss"),
         details=lambda r: {
             "error": _round(r["house"].get("heat_loss_error")),
-            "periods": r["house"]["periods"],
+            "periods": r["house"].get("fit_periods", r["house"]["periods"]),
             "outdated": r["house"].get("outdated"),
         },
     ),
@@ -72,7 +72,10 @@ HOUSE = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         value=lambda r: r["house"].get("heat_load"),
-        details=lambda r: {"design_temperature": r["design_temperature"]},
+        details=lambda r: {
+            "error": _round(r["house"].get("heat_load_error")),
+            "design_temperature": r["design_temperature"],
+        },
     ),
     ReportDescription(
         key="status",
@@ -104,6 +107,8 @@ ROOM = (
             "error": _round(r.get("needed_flow_error")),
             "nights": r.get("fit_nights", r["nights"]),
             "outdated": r.get("outdated"),
+            # Then it needs cooler water than this.
+            "valve_holds_back": r.get("held_back"),
             "coldest_night": _round(r.get("coldest_night")),
             "target_temperature": r["target"],
         },

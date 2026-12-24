@@ -15,6 +15,7 @@ from custom_components.house_fingerprint.core import (
     compare_room,
     meter_days,
     reading_periods,
+    weeks,
 )
 from tests.simulation import DESIGN, TZ, heat_by_day, stamp, weather
 from tests.test_core import DEC, NEXT_DEC, WINDOWS, daily, nights_of
@@ -98,7 +99,8 @@ def test_a_wrong_gas_factor_is_not_taken_for_better_walls(true_factor):
     periods = meter_days(daily(gas, "gas"), old, TZ) + meter_days(
         daily(heat_by_day(new, 270)), new, TZ
     )
-    (result,) = compare_house(by_phase(periods, [PUMP]), [PUMP], DESIGN)
+    phases = {p: weeks(d) for p, d in by_phase(periods, [PUMP]).items()}
+    (result,) = compare_house(phases, [PUMP])
     assert not result.clear
 
 

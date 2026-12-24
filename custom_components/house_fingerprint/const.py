@@ -22,6 +22,7 @@ CONF_TARGET = "target_temperature"
 CONF_DESIGN_FLOW = "design_flow"
 CONF_OFFSET = "offset"
 CONF_SPREAD = "spread"
+CONF_NIGHT_REDUCTION = "night_reduction"
 
 CONF_START = "start"
 CONF_END = "end"

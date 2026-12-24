@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.house_fingerprint.const import DOMAIN
 from custom_components.house_fingerprint.discovery import (
     FLOW,
+    OUTDOOR,
     RETURN,
     find_thermometers,
     find_water,
@@ -195,7 +196,8 @@ async def test_the_whole_setup_is_three_taps(busy):
     assert {n: d["target_temperature"] for n, d in settings.items()} == {
         "Bathroom": 23.0,
         "Living Room": 20.0,
-        "Office": 19.0,
+        # It has 19 °C, but that can be the best it gets.
+        "Office": 20.0,
     }
     assert settings["Office"]["demand_sensor"] == "sensor.office_heating_power"
     assert "demand_sensor" not in settings["Bathroom"]
@@ -237,12 +239,12 @@ async def test_the_setup_with_water_sensors(busy):
     done = await busy.config_entries.flow.async_configure(
         flow["flow_id"],
         {
-            "flow_sensor": "sensor.boiler_curflowtemp",
-            "return_sensor": "sensor.boiler_rettemp",
+            "flow_sensor": ["sensor.boiler_curflowtemp"],
+            "return_sensor": ["sensor.boiler_rettemp"],
         },
     )
     await busy.async_block_till_done(wait_background_tasks=True)
-    assert done["result"].options["return_sensor"] == "sensor.boiler_rettemp"
+    assert done["result"].options["return_sensor"] == ["sensor.boiler_rettemp"]
 
 
 async def test_a_home_without_areas_can_still_pick(home):
@@ -284,3 +286,24 @@ async def test_adding_a_room_takes_only_its_thermometer(busy):
     await busy.async_block_till_done(wait_background_tasks=True)
     office = next(s for s in entry.subentries.values() if s.title == "Office")
     assert office.data["demand_sensor"] == "sensor.office_heating_power"
+
+
+@pytest.mark.parametrize("name", ("Garten", "garden", "Balkon"))
+def test_names_of_places_outside(name):
+    assert OUTDOOR.search(name)
+
+
+@pytest.mark.parametrize("name", ("Wintergarten", "Kindergarten", "Office"))
+def test_names_of_rooms(name):
+    assert not OUTDOOR.search(name)
+
+
+async def test_a_thermometer_without_a_unit_does_not_stop_the_setup(busy):
+    registry = er.async_get(busy)
+    entry = next(
+        e
+        for e in registry.entities.values()
+        if e.entity_id == "sensor.office_thermometer_temperature"
+    )
+    busy.states.async_set(entry.entity_id, "20", {"device_class": "temperature"})
+    assert await find_thermometers(busy)

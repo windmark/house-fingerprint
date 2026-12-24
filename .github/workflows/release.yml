@@ -38,7 +38,8 @@ jobs:
 
       # Skip when main moved on after the validated commit (Validate on the
       # newer commit releases both), or when the integration has not changed
-      # since the last release.
+      # since the last release. A tag without a release is a run that failed: the
+      # next version then takes its place.
       # Run by hand, main is released only if Validate passed on it.
       - name: Check for changes
         id: check
@@ -51,7 +52,8 @@ jobs:
           elif [ -z "$VALIDATED" ] && [ "$(gh run list -w validate.yml -c "$(git rev-parse HEAD)" -s success -L 1 --json databaseId -q length)" != "1" ]; then
             echo "Validate has not passed on $(git rev-parse HEAD); skipping."
           elif LATEST=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null) &&
-            git diff --quiet "$LATEST" HEAD -- custom_components; then
+            git diff --quiet "$LATEST" HEAD -- custom_components &&
+            gh release view "$LATEST" > /dev/null; then
             echo "Nothing in custom_components changed since $LATEST; skipping."
           else
             echo "release=true" >> "$GITHUB_OUTPUT"

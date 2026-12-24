@@ -16,6 +16,7 @@ from homeassistant.components.recorder.statistics import statistics_during_perio
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import CONF_NAME, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -25,7 +26,8 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .const import CONF_DEMAND, CONF_TARGET, CONF_TEMPERATURE, DEFAULT_TARGET, DOMAIN
 
 OUTDOOR = re.compile(
-    r"outside|outdoor|balcon|balkon|au(ß|ss)en|drau(ß|ss)en|garden|garten"
+    r"outside|outdoor|balcon|balkon|au(ß|ss)en|drau(ß|ss)en|garden"
+    r"|(?<!winter)(?<!kinder)garten"
     r"|terras|terrac|patio|yard|utomhus|zewn[ąa]trz",
     re.IGNORECASE,
 )
@@ -35,8 +37,9 @@ DEMAND = re.compile(r"heating_(power|demand)|valve_(position|opening)", re.IGNOR
 
 # A room that is colder than this is probably not heated.
 HEATED = 18.0
-# In this range, a room's usual temperature is taken as its target.
-TARGETS = (16.0, 23.0)
+# In this range, a room's usual temperature is taken as its target. A colder one
+# can be the best that the room gets, which is what the results must show.
+TARGETS = (DEFAULT_TARGET, 23.0)
 USUAL = timedelta(days=30)
 # Stands in for a sensor that has not reported since a restart.
 RECENT = timedelta(days=3)
@@ -75,7 +78,7 @@ def _celsius(hass: HomeAssistant, entity_id: str) -> float | None:
             state.attributes.get("unit_of_measurement"),  # type: ignore[union-attr]
             UnitOfTemperature.CELSIUS,
         )
-    except AttributeError, ValueError:
+    except AttributeError, ValueError, HomeAssistantError:
         return None
 
 
@@ -220,7 +223,7 @@ async def describe_rooms(
         if winter and entity_id in usual:
             low, high = TARGETS
             target = round(min(max(usual[entity_id], low), high) * 2) / 2
-        room = {CONF_NAME: name, CONF_TEMPERATURE: entity_id, CONF_TARGET: target}
+        room = {CONF_NAME: name, CONF_TEMPERATURE: [entity_id], CONF_TARGET: target}
         if demand := _find_demand(hass, name):
             room[CONF_DEMAND] = demand
         rooms.append(room)

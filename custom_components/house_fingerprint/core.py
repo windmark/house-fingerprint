@@ -6,9 +6,10 @@ Temperatures are in °C, times are Unix seconds, energy is in kWh of heat.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from itertools import pairwise, product
 from math import hypot, sqrt
@@ -32,25 +33,48 @@ EXPONENT = 1.3
 HALF_SPREAD = 2.5
 # How far off the mean water temperature can be, in K. It cancels between two
 # phases with the same source and the same heating.
-WATER_ERROR: dict[Source, float] = {"both": 0.5, "flow": 2.0, "curve": 2.5}
+WATER_ERROR: dict[Source, float] = {"both": 0.5, "flow": 2.0, "curve": 4.0}
 CURVE_FOOT = 20.0
 # What people, devices and stored sun add, as K of indoor over outdoor.
 FREE_HEAT = 2.0
 
 NIGHT_HOURS = 6
 MIN_HOURS = 5
+# A night setback runs from this hour to the end of the night.
+SETBACK_HOUR = 22
+# The room at night lives on the heat of the whole day before it.
+MIN_DAY_HOURS = 20
+# Water this much hotter than usual is on its way to the hot water tank, in K.
+TANK = 8.0
+# In more hours than this, it is the heating itself, which is off for the rest.
+TANK_HOURS = 4
 MAX_DRIFT = 0.7
 MIN_LIFT = 8.0
 MIN_WATER_LIFT = 6.0
 MIN_DEMAND = 80.0
 MIN_NIGHTS = 10
+# To see if a valve holds back: nights with each of two curves that are at least
+# this far apart, in K, and how much more the radiator then seems to give.
+MIN_CURVE_NIGHTS = 3
+MIN_CURVE_STEP = 4.0
+HELD_BACK = 1.12
+# In these months, the sun in the walls would look the same.
+SUNNY = (2, 3, 4)
 
 HEATING_LIMIT = 14.0
 # The part of a reading period that may be warmer than that.
 MAX_WARM = 0.1
-MIN_DAYS = 10
+WEEK = 7
 MIN_PERIODS = 6
 MIN_SPREAD = 5.0
+# Heat for hot water, in kW, until a summer has shown it
+HOT_WATER = 0.4
+# The room temperature that the heat of a period is converted to
+INDOOR = 20.0
+# What the comparison of the house cannot see, such as sun and habits, as a
+# share, and how far off the rooms can be if no thermometer covers them, in K.
+HOUSE_BIAS = 0.03
+INDOOR_ERROR = 1.0
 
 Z95 = 1.96
 # A night is at least this similar to the one before it.
@@ -61,7 +85,7 @@ GAS_ERROR = 0.15
 DRIFT_PER_K = 0.01
 # Free heat is only roughly known. This part of a difference in radiator output
 # between two phases can look like a change of the heat loss.
-BIAS = 0.02
+BIAS = 0.05
 BIAS_PER_OUTPUT = 0.25
 
 
@@ -73,6 +97,8 @@ class Curve:
     design_flow: float
     offset: float = 0.0
     spread: float = 2 * HALF_SPREAD
+    # How much cooler the water is during a night setback, in K
+    night_reduction: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -88,17 +114,23 @@ class Change:
 
 @dataclass(frozen=True)
 class Night:
+    """The room in one night, and the 24 hours before its end."""
+
     day: date
     indoor: float
     outdoor: float
-    # Mean of flow and return
+    # Mean of flow and return. Steady water of this temperature gives as much heat.
     water: float
     source: Source
     half_spread: float = HALF_SPREAD
+    # The design flow of the curve that was entered
+    curve: float | None = None
+    # The valve was open at night, but not on the day before.
+    throttled: bool = False
 
     @property
     def start(self) -> date:
-        return self.day
+        return self.day - timedelta(days=1)
 
     @property
     def end(self) -> date:
@@ -127,6 +159,9 @@ class RoomFit:
     half_spread: float
     # The water error, as a share of the ratio
     water_error: float
+    # The room did not follow the curve: its valve holds back, or the water was
+    # not what the curve says. It then needs cooler water than this fit tells.
+    held_back: bool = False
 
 
 @dataclass(frozen=True)
@@ -139,6 +174,8 @@ class Period:
     kw: float
     days: float
     kind: Kind
+    # The mean temperature of each room that has one
+    rooms: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -148,6 +185,7 @@ class HouseFit:
     heat_loss_error: float
     # kW at the design temperature, hot water included
     heat_load: float
+    heat_load_error: float
     periods: int
     coldest: float
     mildest: float
@@ -160,7 +198,8 @@ class Comparison:
     changes: tuple[str, ...]
     before: int
     after: int
-    # Change of the heat loss as a share, −0.2 for 20 % less, and its 95 % error.
+    # Change as a share, −0.2 for 20 % less, and its 95 % error: of the heat loss
+    # of a room, or of the heat that the house needs in the same weather.
     # None while the phases share too little weather.
     heat_loss: float | None = None
     error: float | None = None
@@ -188,6 +227,24 @@ def curve_flow(outdoor: float, curve: Curve, design: float) -> float:
     return foot + (curve.design_flow - CURVE_FOOT) * _power(share, 1 / EXPONENT)
 
 
+def is_renewed(curve: Curve, renewed: Sequence[date], day: date) -> bool:
+    """If a new heating came after the curve, so that it says nothing any more."""
+    return any(curve.start < start <= day for start in renewed)
+
+
+def _curve_on(
+    day: date, curves: Sequence[Curve], renewed: Sequence[date]
+) -> Curve | None:
+    """The curve of the 24 hours before the end of a night. It was set at an
+    unknown hour, so its first day does not count. A new heating ends it."""
+    usable = [
+        c
+        for c in curves
+        if c.start < day - timedelta(days=1) and not is_renewed(c, renewed, day)
+    ]
+    return max(usable, key=lambda c: c.start, default=None)
+
+
 def judge_nights(
     indoor: Hourly,
     outdoor: Hourly,
@@ -197,23 +254,30 @@ def judge_nights(
     curves: Sequence[Curve],
     design: float,
     tz: tzinfo,
+    renewed: Sequence[date] = (),
 ) -> dict[date, Night | Skip]:
     """Each night, or why it does not count: the room and its radiator must be in
-    balance."""
+    balance. The room is measured at night, without sun and people who come and
+    go. Its heat is the mean of the 24 hours before, because the walls store it:
+    a night setback cools the water far more than the room.
+
+    renewed: the days on which a new heating made the older curves useless."""
+    clock = {hour: datetime.fromtimestamp(hour, tz) for hour in indoor}
     by_day: dict[date, list[int]] = defaultdict(list)
     for hour in sorted(indoor.keys() & outdoor.keys()):
-        local = datetime.fromtimestamp(hour, tz)
-        if local.hour < NIGHT_HOURS:
-            by_day[local.date()].append(hour)
+        if clock[hour].hour < NIGHT_HOURS:
+            by_day[clock[hour].date()].append(hour)
 
-    curves = sorted(curves, key=lambda c: c.start)
     nights: dict[date, Night | Skip] = {}
     for day, hours in by_day.items():
-        if len(hours) < MIN_HOURS:
+        end = hours[-1] + (NIGHT_HOURS - clock[hours[-1]].hour) * HOUR
+        whole = [
+            h for h in range(end - 24 * HOUR, end, HOUR) if h in indoor and h in outdoor
+        ]
+        if len(hours) < MIN_HOURS or len(whole) < MIN_DAY_HOURS:
             nights[day] = "no_data"
             continue
         room = [indoor[h] for h in hours]
-        outside = fmean(outdoor[h] for h in hours)
         if abs(room[-1] - room[0]) > MAX_DRIFT:
             nights[day] = "unsteady"
             continue
@@ -224,20 +288,41 @@ def judge_nights(
             continue
 
         source: Source
-        measured = [flow[h] for h in hours if h in flow]
-        halves = [(flow[h] - back[h]) / 2 for h in hours if h in flow and h in back]
-        curve = next((c for c in reversed(curves) if c.start < day), None)
-        if len(halves) >= MIN_HOURS:
-            source, water, half = "both", median(measured), max(0.0, median(halves))
-        elif len(measured) >= MIN_HOURS:
-            source, water, half = "flow", median(measured), HALF_SPREAD
+        curve = _curve_on(day, curves, renewed)
+        water = {h: flow[h] for h in whole if h in flow}
+        if len(water) >= MIN_DAY_HOURS:
+            usual = median(water.values())
+            tank = {h for h, t in water.items() if t > usual + TANK}
+            if len(tank) <= TANK_HOURS:
+                water = {h: t for h, t in water.items() if h not in tank}
+            halves = [(t - back[h]) / 2 for h, t in water.items() if h in back]
+            if len(halves) >= len(water) / 2:
+                source, half = "both", max(0.0, median(halves))
+            else:
+                source, half = "flow", HALF_SPREAD
         elif curve:
             source, half = "curve", curve.spread / 2
-            water = curve_flow(outside, curve, design)
+            water = {
+                h: curve_flow(outdoor[h], curve, design)
+                - curve.night_reduction
+                * (not NIGHT_HOURS <= clock[h].hour < SETBACK_HOUR)
+                for h in whole
+            }
         else:
             nights[day] = "no_water"
             continue
-        night = Night(day, fmean(room), outside, water - half, source, half)
+        output = fmean(_power(t - half - indoor[h]) for h, t in water.items())
+        inside = fmean(room)
+        night = Night(
+            day,
+            inside,
+            fmean(outdoor[h] for h in whole),
+            inside + _power(output, 1 / EXPONENT),
+            source,
+            half,
+            curve.design_flow + curve.offset if curve else None,
+            fmean([demand[h] for h in whole if h in demand] or [100.0]) < MIN_DEMAND,
+        )
         if night.indoor - night.outdoor < MIN_LIFT:
             nights[day] = "mild"
         elif night.water - night.indoor < MIN_WATER_LIFT:
@@ -245,21 +330,6 @@ def judge_nights(
         else:
             nights[day] = night
     return nights
-
-
-def room_nights(
-    indoor: Hourly,
-    outdoor: Hourly,
-    flow: Hourly,
-    back: Hourly,
-    demand: Hourly,
-    curves: Sequence[Curve],
-    design: float,
-    tz: tzinfo,
-) -> list[Night]:
-    """Only the nights that count."""
-    judged = judge_nights(indoor, outdoor, flow, back, demand, curves, design, tz)
-    return [night for night in judged.values() if isinstance(night, Night)]
 
 
 def _independent(values: Sequence[float], least: float = 0.0) -> float:
@@ -286,6 +356,23 @@ def _t95(freedom: float) -> float:
     )
 
 
+def _held_back(nights: Sequence[Night]) -> bool:
+    """If a radiator gets cooler water and the room stays as it was, its valve
+    has opened further, or the water did not follow the curve. The same is true
+    if the valve closes on most days."""
+    if 2 * sum(n.throttled for n in nights) > len(nights):
+        return True
+    ratios: dict[float, list[float]] = defaultdict(list)
+    for night in nights:
+        if night.curve is not None and night.day.month not in SUNNY:
+            ratios[night.curve].append(night.ratio)
+    enough = {c: median(r) for c, r in ratios.items() if len(r) >= MIN_CURVE_NIGHTS}
+    if not enough:
+        return False
+    cool, hot = min(enough), max(enough)
+    return hot - cool >= MIN_CURVE_STEP and enough[cool] > HELD_BACK * enough[hot]
+
+
 def fit_room(nights: Sequence[Night]) -> RoomFit | None:
     """The room's ratio, from nights with the same source."""
     if len(nights) < MIN_NIGHTS:
@@ -307,6 +394,7 @@ def fit_room(nights: Sequence[Night]) -> RoomFit | None:
         source,
         median(n.half_spread for n in nights),
         EXPONENT * WATER_ERROR[source] / lift,
+        _held_back(nights),
     )
 
 
@@ -454,18 +542,57 @@ def compare_room(
     return _compare_phases(phases, ready, changes, compare)
 
 
+def by_date(hourly: Hourly, tz: tzinfo) -> dict[date, float]:
+    """The mean of each day that has almost all hours."""
+    days: dict[date, list[float]] = defaultdict(list)
+    for hour, value in hourly.items():
+        days[datetime.fromtimestamp(hour, tz).date()].append(value)
+    return {d: fmean(v) for d, v in days.items() if len(v) >= MIN_DAY_HOURS}
+
+
+def _one_season(days: Sequence[float]) -> bool:
+    """On warm days the heat no longer follows the weather, so a period with
+    warm and cold days lies on no line. One of only warm days shows the hot
+    water."""
+    warm = sum(day >= HEATING_LIMIT for day in days) / len(days)
+    return not MAX_WARM < warm < 1 - MAX_WARM
+
+
 def meter_days(
     daily: Mapping[date, tuple[float, Kind]], outdoor: Hourly, tz: tzinfo
 ) -> list[Period]:
     """One period for each whole day of a meter sensor."""
-    hours: dict[date, list[float]] = defaultdict(list)
-    for hour, value in outdoor.items():
-        hours[datetime.fromtimestamp(hour, tz).date()].append(value)
+    means = by_date(outdoor, tz)
     return [
-        Period(day, day, fmean(hours[day]), kwh / 24, 1.0, kind)
+        Period(day, day, means[day], kwh / 24, 1.0, kind)
         for day, (kwh, kind) in sorted(daily.items())
-        if len(hours[day]) >= 20 and kwh >= 0
+        if day in means and kwh >= 0
     ]
+
+
+def weeks(days: Sequence[Period]) -> list[Period]:
+    """Seven days in a row as one period. The walls follow the weather days
+    later, so single days make the heat loss look too small."""
+    periods = []
+    row: list[Period] = []
+    for day in days:
+        if row and day.start != row[-1].end + timedelta(days=1):
+            row = []
+        row.append(day)
+        if len(row) == WEEK:
+            if _one_season([d.outdoor for d in row]):
+                periods.append(
+                    Period(
+                        row[0].start,
+                        day.end,
+                        fmean(d.outdoor for d in row),
+                        fmean(d.kw for d in row),
+                        WEEK,
+                        day.kind,
+                    )
+                )
+            row = []
+    return periods
 
 
 def reading_periods(
@@ -476,22 +603,24 @@ def reading_periods(
     times = sorted(readings)
     if not times:
         return []
+    hours = sorted(outdoor)
     start = times[0]
     for end in times[1:]:
         if end - start < 24 * HOUR:
             continue
-        inside = [outdoor[h] for h in sorted(outdoor) if start <= h < end]
+        first, last = bisect_left(hours, start), bisect_left(hours, end)
+        inside = [outdoor[h] for h in hours[first:last]]
         length = (end - start) / HOUR
-        # On warm days the heat no longer follows the weather, so a period with a
-        # summer in it lies on no line.
         days = [fmean(inside[i : i + 24]) for i in range(0, len(inside), 24)]
-        warm = sum(day >= HEATING_LIMIT for day in days)
-        if len(inside) >= 0.8 * length and warm <= MAX_WARM * len(days):
+        if len(inside) >= 0.8 * length and _one_season(days):
             periods.append(
                 Period(
                     datetime.fromtimestamp(start, tz).date(),
                     # The day of the reading itself belongs to what comes after it.
-                    datetime.fromtimestamp(end, tz).date() - timedelta(days=1),
+                    max(
+                        datetime.fromtimestamp(start, tz).date(),
+                        datetime.fromtimestamp(end, tz).date() - timedelta(days=1),
+                    ),
                     fmean(inside),
                     (readings[end] - readings[start]) * factor / length,
                     length / 24,
@@ -502,60 +631,140 @@ def reading_periods(
     return periods
 
 
+def with_rooms(
+    periods: Sequence[Period], rooms: Mapping[str, Mapping[date, float]]
+) -> list[Period]:
+    """The periods with the temperature of each room that was measured for most
+    of the time. rooms: the mean of each day."""
+    result = []
+    for period in periods:
+        span = (period.end - period.start).days + 1
+        dates = [period.start + timedelta(days=i) for i in range(span)]
+        found = {
+            name: [means[d] for d in dates if d in means]
+            for name, means in rooms.items()
+        }
+        measured = {n: fmean(v) for n, v in found.items() if v and len(v) >= 0.8 * span}
+        result.append(replace(period, rooms=measured))
+    return result
+
+
+def cold(periods: Sequence[Period]) -> list[Period]:
+    """The periods in which the house was heated."""
+    return [p for p in periods if p.outdoor < HEATING_LIMIT]
+
+
+@dataclass(frozen=True)
+class _Line:
+    """Heat power against outdoor temperature, around the mean of the periods."""
+
+    x: float
+    y: float
+    slope: float
+    weight: float
+    sxx: float
+    # Half of a 95 % interval for one day of weight
+    scatter: float
+
+    def at(self, outdoor: float) -> tuple[float, float]:
+        off = outdoor - self.x
+        error = self.scatter * sqrt(1 / self.weight + off**2 / self.sxx)
+        return self.y + self.slope * off, error
+
+
+def _line(points: Sequence[tuple[float, float, float]]) -> _Line:
+    """Through points of outdoor temperature, kW and days."""
+    weight = sum(d for _, _, d in points)
+    x = sum(d * out for out, _, d in points) / weight
+    y = sum(d * kw for _, kw, d in points) / weight
+    sxx = sum(d * (out - x) ** 2 for out, _, d in points) or 1e-9
+    slope = sum(d * (out - x) * (kw - y) for out, kw, d in points) / sxx
+    left = [sqrt(d) * (kw - y - slope * (out - x)) for out, kw, d in points]
+    freedom = max(1.0, _independent(left) - 2)
+    scatter = _t95(freedom) * sqrt(sum(r * r for r in left) / freedom)
+    return _Line(x, y, slope, weight, sxx, scatter)
+
+
 def fit_house(periods: Sequence[Period], design: float) -> HouseFit | None:
     """The line through heat power against outdoor temperature."""
-    cold = [p for p in periods if p.outdoor < HEATING_LIMIT]
-    daily = all(p.days == 1 for p in cold)
-    if len(cold) < (MIN_DAYS if daily else MIN_PERIODS):
+    periods = cold(periods)
+    if len(periods) < MIN_PERIODS:
         return None
-    coldest = min(p.outdoor for p in cold)
-    mildest = max(p.outdoor for p in cold)
+    coldest = min(p.outdoor for p in periods)
+    mildest = max(p.outdoor for p in periods)
     if mildest - coldest < MIN_SPREAD:
         return None
-    weight = sum(p.days for p in cold)
-    x = sum(p.days * p.outdoor for p in cold) / weight
-    y = sum(p.days * p.kw for p in cold) / weight
-    sxx = sum(p.days * (p.outdoor - x) ** 2 for p in cold)
-    slope = sum(p.days * (p.outdoor - x) * (p.kw - y) for p in cold) / sxx
-    if slope >= 0:
+    line = _line([(p.outdoor, p.kw, p.days) for p in periods])
+    if line.slope >= 0:
         return None
-    left = [sqrt(p.days) * (p.kw - y - slope * (p.outdoor - x)) for p in cold]
-    freedom = max(1.0, _independent(left) - 2)
-    error = _t95(freedom) * sqrt(sum(r * r for r in left) / freedom / sxx)
+    load, load_error = line.at(design)
     return HouseFit(
-        -slope * 1000,
-        error * 1000,
-        y + slope * (design - x),
-        len(cold),
+        -line.slope * 1000,
+        line.scatter / sqrt(line.sxx) * 1000,
+        load,
+        load_error,
+        len(periods),
         coldest,
         mildest,
     )
 
 
+def _hot_water(periods: Sequence[Period]) -> float | None:
+    """What the meter shows in summer, in kW. Holidays and a cool week make a
+    single one wrong."""
+    warm = sorted(p.kw for p in periods if p.outdoor >= HEATING_LIMIT)
+    return warm[len(warm) // 4] if warm else None
+
+
 def compare_house(
-    phases: Mapping[int, Sequence[Period]], changes: Sequence[Change], design: float
+    phases: Mapping[int, Sequence[Period]], changes: Sequence[Change]
 ) -> list[Comparison]:
+    """The heat for the same weather and the same room temperature. That is far
+    more certain than the W/K, which is only the slope of a line."""
+
     def compare(
         old: Sequence[Period], new: Sequence[Period], between: list[Change]
     ) -> Comparison | None:
-        old, new = _shared(old, new)
-        before, after = fit_house(old, design), fit_house(new, design)
-        if not before or not after:
+        # One value for both: in a cool spring, the warm weeks still have some
+        # heating in them, and two values would look like a change.
+        known = [w for side in (old, new) if (w := _hot_water(side)) is not None]
+        hot_water = min(known, default=HOT_WATER)
+        sides = _shared(cold(old), cold(new))
+        if min(map(len, sides)) < MIN_PERIODS:
             return None
-        share = after.heat_loss / before.heat_loss
-        errors = [fit.heat_loss_error / fit.heat_loss for fit in (before, after)]
-        kinds = {p.kind for p in (*old, *new)}
+        both = [*sides[0], *sides[1]]
+        # Only rooms that were always measured, or another room looks like a
+        # warmer house.
+        rooms = set.intersection(*(set(p.rooms) for p in both))
+        same = sum(p.days * p.outdoor for p in both) / sum(p.days for p in both)
+
+        def heat(period: Period) -> float:
+            inside = fmean(period.rooms[r] for r in rooms) if rooms else INDOOR
+            lift = (INDOOR - period.outdoor) / max(1.0, inside - period.outdoor)
+            return (period.kw - hot_water) * lift
+
+        (before, error_a), (after, error_b) = (
+            _line([(p.outdoor, heat(p), p.days) for p in side]).at(same)
+            for side in sides
+        )
+        if before <= 0 or after <= 0:
+            return None
+        share = after / before
+        errors = [error_a / before, error_b / after, HOUSE_BIAS]
+        if not rooms:
+            errors.append(INDOOR_ERROR / (INDOOR - same))
+        kinds = {p.kind for p in both}
         new_heating = any(c.new_heating for c in between)
         # The heat from 1 m³ cancels only with the same boiler on both sides.
         if len(kinds) > 1 or (new_heating and "gas" in kinds):
             errors.append(GAS_ERROR)
         return Comparison(
             tuple(c.name for c in between),
-            before.periods,
-            after.periods,
+            len(sides[0]),
+            len(sides[1]),
             share - 1,
             share * hypot(*errors),
         )
 
-    ready = [p for p, periods in phases.items() if fit_house(periods, design)]
+    ready = [p for p, periods in phases.items() if len(cold(periods)) >= MIN_PERIODS]
     return _compare_phases(phases, ready, changes, compare)

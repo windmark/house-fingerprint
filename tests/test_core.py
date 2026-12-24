@@ -21,12 +21,14 @@ from custom_components.house_fingerprint.core import (
     fit_house,
     fit_room,
     flow_for,
+    judge_nights,
     meter_days,
     needed_flow,
     phase_of,
     reading_periods,
     room_at,
-    room_nights,
+    weeks,
+    with_rooms,
 )
 from tests.simulation import DESIGN, TZ, flows, heat_by_day, room, stamp, weather
 
@@ -34,6 +36,11 @@ DEC = date(2026, 12, 1)
 NEXT_DEC = date(2027, 12, 1)
 CURVE = Curve(date(2026, 11, 1), 60.0)
 WINDOWS = Change("New windows", date(2027, 5, 3), date(2027, 5, 20))
+
+
+def room_nights(*args):
+    """Only the nights that count."""
+    return [n for n in judge_nights(*args).values() if isinstance(n, Night)]
 
 
 def nights_of(
@@ -172,13 +179,16 @@ def test_phases():
 class TestNights:
     """Which nights count."""
 
-    hours = tuple(stamp(date(2026, 12, 5)) + i * HOUR for i in range(6))
+    # From 6:00 to 6:00
+    hours = tuple(stamp(date(2026, 12, 5)) + i * HOUR for i in range(-18, 6))
 
     def one(self, *, indoor=20.0, outdoor=0.0, flow=45.0, drift=0.0, **more):
         return room_nights(
-            {h: indoor + drift * i / 5 for i, h in enumerate(self.hours)},
-            dict.fromkeys(self.hours[: more.pop("n", 6)], outdoor),
-            dict.fromkeys(self.hours, flow) if flow else {},
+            {h: indoor + drift * max(0, i - 18) / 5 for i, h in enumerate(self.hours)},
+            dict.fromkeys(self.hours[: more.pop("n", 24)], outdoor),
+            (flow if isinstance(flow, dict) else dict.fromkeys(self.hours, flow))
+            if flow
+            else {},
             more.pop("back", {}),
             more.pop("demand", {}),
             more.pop("curves", []),
@@ -188,35 +198,98 @@ class TestNights:
 
     def test_a_steady_night_counts(self):
         (night,) = self.one()
-        assert night == Night(date(2026, 12, 5), 20.0, 0.0, 42.5, "flow")
+        assert (night.day, night.indoor, night.outdoor) == (date(2026, 12, 5), 20, 0)
+        assert (night.water, night.source) == (pytest.approx(42.5), "flow")
+        assert night.start == date(2026, 12, 4)
 
     def test_a_return_sensor_gives_the_mean(self):
         (night,) = self.one(back=dict.fromkeys(self.hours, 37.0))
-        assert (night.water, night.source, night.half_spread) == (41.0, "both", 4.0)
+        assert (night.water, night.source, night.half_spread) == (
+            pytest.approx(41.0),
+            "both",
+            4.0,
+        )
 
     @pytest.mark.parametrize(
         "case",
         (
-            {"n": 4},
+            {"n": 22},
             {"drift": -1.0},
             {"outdoor": 13.0},
             {"flow": 28.0},
             {"flow": None},
-            {"flow": None, "curves": [Curve(date(2026, 12, 5), 60)]},
+            {"flow": None, "curves": [Curve(date(2026, 12, 4), 60)]},
         ),
     )
     def test_a_night_out_of_balance_does_not(self, case):
         assert self.one(**case) == []
 
-    def test_the_curve_set_the_day_before_is_used(self):
-        curves = [Curve(date(2026, 12, 4), 60), Curve(date(2026, 11, 1), 70)]
+    def test_the_curve_counts_after_its_first_whole_day(self):
+        curves = [Curve(date(2026, 12, 3), 60), Curve(date(2026, 11, 1), 70)]
         (night,) = self.one(flow=None, curves=curves)
         assert night.source == "curve"
         assert night.water == pytest.approx(curve_flow(0, curves[0], DESIGN) - 2.5)
 
+    def test_a_setback_counts_with_the_whole_day(self):
+        """8 of 24 hours are 9 K cooler."""
+        flow = {h: 36.0 if i >= 16 else 45.0 for i, h in enumerate(self.hours)}
+        (night,) = self.one(flow=flow)
+        assert night.water == pytest.approx(42.5 - 3, abs=0.3)
+        curve = Curve(date(2026, 11, 1), 60, night_reduction=9)
+        (entered,) = self.one(flow=None, curves=[curve])
+        steady = curve_flow(0, curve, DESIGN) - 2.5
+        assert entered.water == pytest.approx(steady - 3, abs=0.3)
+
+    def test_hot_water_for_the_tank_does_not_heat_the_room(self):
+        flow = {h: 70.0 if i in (3, 9) else 45.0 for i, h in enumerate(self.hours)}
+        (night,) = self.one(flow=flow)
+        assert night.water == pytest.approx(42.5)
+
+    def test_heating_for_a_part_of_the_day_is_not_taken_for_the_tank(self):
+        flow = {h: 55.0 if i < 9 else 25.0 for i, h in enumerate(self.hours)}
+        (night,) = self.one(flow=flow)
+        assert night.water > 30
+
+    def test_a_valve_that_closes_by_day_is_noted(self):
+        demand = {h: 100.0 if i >= 18 else 40.0 for i, h in enumerate(self.hours)}
+        (night,) = self.one(demand=demand)
+        assert night.throttled
+
+    def test_a_new_heating_ends_the_curve_before_it(self):
+        curve = Curve(date(2026, 11, 1), 60)
+        nights = [
+            judge_nights(
+                dict.fromkeys(self.hours, 20.0),
+                dict.fromkeys(self.hours, 0.0),
+                {},
+                {},
+                {},
+                [curve],
+                DESIGN,
+                TZ,
+                [renewed],
+            )[date(2026, 12, 5)]
+            for renewed in (date(2026, 12, 1), date(2026, 11, 1))
+        ]
+        assert nights[0] == "no_water"
+        assert isinstance(nights[1], Night)
+
     def test_a_closed_valve_does_not_count(self):
         assert self.one(demand=dict.fromkeys(self.hours, 40.0)) == []
         assert len(self.one(demand=dict.fromkeys(self.hours, 95.0))) == 1
+
+
+@pytest.mark.parametrize("valve", (True, False))
+def test_a_valve_that_holds_back_shows_when_the_curve_changes(valve):
+    """With an open valve, cooler water makes the room cooler."""
+    outdoor = weather(DEC, 40, 1)
+    hot, cool = Curve(date(2026, 11, 1), 65.0), Curve(date(2026, 12, 20), 57.0)
+    flow = flows(outdoor, hot) | {
+        h: f for h, f in flows(outdoor, cool).items() if h >= stamp(cool.start)
+    }
+    indoor = dict.fromkeys(outdoor, 20.0) if valve else room(outdoor, flow)
+    nights = room_nights(indoor, outdoor, {}, {}, {}, [hot, cool], DESIGN, TZ)
+    assert fit_room(nights).held_back is valve
 
 
 def test_few_nights_give_no_answer():
@@ -250,10 +323,14 @@ def daily(heat, kind="heat"):
 
 @pytest.mark.parametrize("loss", (180.0, 270.0))
 def test_house_from_a_meter_sensor(loss):
-    outdoor = weather(DEC, 60, 1)
-    fit = fit_house(meter_days(daily(heat_by_day(outdoor, loss)), outdoor, TZ), DESIGN)
+    outdoor = weather(DEC, 120, 1)
+    fit = fit_house(
+        weeks(meter_days(daily(heat_by_day(outdoor, loss)), outdoor, TZ)), DESIGN
+    )
     assert fit.heat_loss == pytest.approx(loss, rel=0.05)
-    assert fit.heat_load == pytest.approx(loss * 31 / 1000 + 0.4, rel=0.05)
+    load = loss * 31 / 1000 + 0.4
+    assert fit.heat_load == pytest.approx(load, rel=0.05)
+    assert abs(fit.heat_load - load) < fit.heat_load_error < 0.2 * load
 
 
 def readings_of(heat, every, factor):
@@ -279,14 +356,56 @@ def test_house_before_and_after():
     periods = meter_days(
         daily(heat_by_day(old, 270) | heat_by_day(new, 220)), old | new, TZ
     )
-    (result,) = compare_house(by_phase(periods, [WINDOWS]), [WINDOWS], DESIGN)
+    phases = {p: weeks(d) for p, d in by_phase(periods, [WINDOWS]).items()}
+    (result,) = compare_house(phases, [WINDOWS])
     assert result.clear
+    assert result.error < 0.1
+    # Free heat stays, so a little more heat is saved than heat loss.
     assert result.heat_loss == pytest.approx(220 / 270 - 1, abs=0.04)
+
+
+@pytest.mark.parametrize("limit", (15.0, 19.0))
+def test_a_cool_spring_is_not_taken_for_a_change(limit):
+    """The warm weeks before the change still have heating in them."""
+    old = weather(DEC, 90, 2) | weather(date(2027, 3, 1), 60, 15, seed=5)
+    new = weather(date(2027, 6, 1), 60, 20, seed=6) | weather(NEXT_DEC, 90, 2, seed=8)
+    outdoor = old | new
+    heat = {h: 0.27 * max(0, limit - t) + 0.4 for h, t in outdoor.items()}
+    periods = meter_days(daily(heat), outdoor, TZ)
+    phases = {p: weeks(d) for p, d in by_phase(periods, [WINDOWS]).items()}
+    (result,) = compare_house(phases, [WINDOWS])
+    assert not result.clear
+
+
+def test_two_readings_on_the_day_with_25_hours():
+    start = stamp(date(2026, 10, 25))
+    outdoor = dict.fromkeys(range(start, start + 25 * HOUR, HOUR), 5.0)
+    (period,) = reading_periods({start: 0.0, start + 24 * HOUR: 9.0}, 9.5, outdoor, TZ)
+    assert period.start == period.end
+    assert with_rooms([period], {"a": {}})[0].rooms == {}
+
+
+def test_warmer_rooms_are_not_taken_for_worse_windows():
+    """The house is heated to 21.5 °C instead of 20 °C after the change."""
+    old, new = weather(DEC, 90, 2), weather(NEXT_DEC, 90, 2, seed=8)
+    heat = {h: 0.27 * (20 - t) + 0.4 for h, t in old.items()} | {
+        h: 0.27 * (21.5 - t) + 0.4 for h, t in new.items()
+    }
+    periods = meter_days(daily(heat), old | new, TZ)
+    phases = {p: weeks(d) for p, d in by_phase(periods, [WINDOWS]).items()}
+    days = {
+        day: 20.0 if day < WINDOWS.start else 21.5 for day in (p.start for p in periods)
+    }
+    known = {p: with_rooms(w, {"a": days}) for p, w in phases.items()}
+    (without,) = compare_house(phases, [WINDOWS])
+    (result,) = compare_house(known, [WINDOWS])
+    assert without.heat_loss > 0.07
+    assert result.heat_loss == pytest.approx(0, abs=0.01)
 
 
 def test_house_needs_cold_and_mild_days():
     flat = dict.fromkeys(weather(DEC, 60, 1), 3.0)
-    periods = meter_days(daily(heat_by_day(flat, 270)), flat, TZ)
+    periods = weeks(meter_days(daily(heat_by_day(flat, 270)), flat, TZ))
     assert fit_house(periods, DESIGN) is None
 
 
@@ -304,4 +423,5 @@ def test_a_reading_from_last_winter_does_not_spoil_the_line():
     periods = reading_periods(readings, 9.5, outdoor, TZ)
     assert len(periods) == 14
     assert max(p.days for p in periods) == 7
+    assert weeks([]) == []
     assert fit_house(periods, DESIGN).heat_loss == pytest.approx(270, rel=0.1)

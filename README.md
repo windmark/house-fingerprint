@@ -56,28 +56,39 @@ Then add the card **House Fingerprint** to a dashboard.
 
 A room needs 10 good nights. A night is good if it is cold, the heating is on and the room temperature is steady.
 
+The card says "at most" if a valve seems to hold a room back. The room then needs cooler water than the number tells.
+
+Below the slider, a room that stays too cold also shows how much stronger its radiator must be.
+
 Check the target temperature of each room. A room that you keep cool on purpose must not set the flow temperature of the whole house.
 
 Open the valves of the rooms that you want to measure. A closed valve looks like a small radiator.
 
 ### Changes
 
-Select **Add change** for work such as new windows, insulation or a heat pump. Set the first and the last day. If a room gets a new radiator or loses its thermostatic valve, select it there. For a heat pump, a new pump or a hydraulic balancing, switch on **New heat source, pump or water flow**.
+Select **Add change** for work such as new windows, insulation or a heat pump. Set the first and the last day. If a room gets a new radiator, or loses a valve that was often closed, select it there. For a heat pump, a new controller, a new pump or a hydraulic balancing, switch on **New heat source, pump or water flow**.
 
-After the work, the card compares nights with the same outdoor temperature. It says "No clear change" if the difference is smaller than the error.
+After the work, the card compares nights with the same outdoor temperature. It says "Cannot tell yet" if the difference is smaller than the error. ± means that the true value is inside this range with 95 % certainty.
+
+So that the result is right:
+
+- Leave all thermometers where they are.
+- Keep the valves open, before and after. A valve that closes further hides better windows.
+- Enter each new setting of the heating curve, also a new night setback. A lower curve that is not entered looks like worse windows.
+- Works in the same warm season get one result together. To see them apart, you need cold weeks between them.
 
 **Do you plan a heat pump and new windows?** The heat pump changes the water flow, and that can look like better windows. To tell them apart:
 
 - Add sensors for the flow **and** the return now, before the work. If you cannot, read both at the boiler on a cold day and enter the difference with the heating curve.
-- Keep the same sensors after the work, or add new ones for the heat pump.
+- Keep the same sensors after the work, or add those of the heat pump after the old ones in the settings. Do not remove the old ones: they hold the time before.
 
 ### Whole house
 
-Type in the gas meter in the card, with the date that you read it. You can add readings from the past, and tap a saved one to change it. Readings from the same winter, one to four weeks apart, are the most useful. A heat meter or gas meter sensor in the settings gives a result sooner.
+Type in the gas meter in the card, with the date that you read it. You can add readings from the past, and tap a saved one to change it. Readings from the same winter, one to four weeks apart, are the most useful. A heat meter or gas meter sensor in the settings does this for you.
 
-To be reminded, turn on **Weekly gas reading** in the settings and select your phone, a day and a time. The notification has a field for the reading, so you do not have to open Home Assistant. On an iPhone, hold the notification to see it. The answer shows the gas used per day, so a typing mistake is easy to see.
+To be reminded, turn on **Weekly gas reading** in the settings and select your phone, a day and a time. The notification has a field for the reading, so you do not have to open Home Assistant. On an iPhone, hold the notification to see it. The answer shows the gas used per day, so a typing mistake is easy to see and to correct. The reminder pauses in warm weeks.
 
-The heat loss in W/K is the best proof for windows and insulation, because radiators have no influence on it.
+After a change, the card compares the heat that the house needs in the same weather and with the same room temperature. This is the best proof for windows and insulation, because radiators and valves have no influence on it. It needs 6 cold weeks before the work and 6 after it.
 
 ### Automations and agents
 
@@ -92,11 +103,13 @@ The heat loss in W/K is the best proof for windows and insulation, because radia
 
 The action `house_fingerprint.get_results` returns everything as one answer, for example for a weekly review by an agent.
 
-If you also use [Solar Energy Insights](https://github.com/windmark/ha-solar-energy-insights), its Scenario lab starts from the measured flow temperature. The heat loss is not the same number: the Scenario lab subtracts free heat from it, this integration does not.
+If you also use [Solar Energy Insights](https://github.com/windmark/ha-solar-energy-insights), its Scenario lab starts from the measured flow temperature.
+
+The efficiency of a heat pump is not measured here.
 
 ## How it works
 
-At night there is no sun, so the heat from the radiator equals the heat that the room loses. This balance gives one number for each night: the size of the radiator against the heat loss of the room. [docs/design.md](docs/design.md) explains the method, its errors and its limits.
+The heat from the radiator equals the heat that the room loses. The room is measured at night, when there is no sun. This balance gives one number for each night: the size of the radiator against the heat loss of the room. [docs/design.md](docs/design.md) explains the method, its errors and its limits.
 
 The results are calculated from the long-term statistics, once a day at 07:00. No data leaves your home. The integration only reads. It never controls your heating.
 

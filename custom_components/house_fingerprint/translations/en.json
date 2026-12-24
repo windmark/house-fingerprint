@@ -31,12 +31,14 @@
         "data": {
           "design_flow": "Flow temperature on the coldest day",
           "start": "In use since",
-          "spread": "Difference between flow and return"
+          "spread": "Difference between flow and return",
+          "night_reduction": "Cooler at night by"
         },
         "data_description": {
-          "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
+          "design_flow": "On a Buderus RC35 this is “Auslegung”. Enter the setting for the day.",
           "spread": "Read both at the boiler on a cold day. 5 K is usual.",
-          "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day."
+          "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day.",
+          "night_reduction": "How much cooler the water is from 22:00 to 6:00, in K. 0 if the heating runs the same day and night. If you set a room temperature for the night, 2.5 K for each K is a good guess."
         }
       },
       "sensors": {
@@ -63,23 +65,23 @@
         "data": {
           "outdoor_sensors": "Outdoor thermometers",
           "design_temperature": "Coldest day to plan for",
-          "flow_sensor": "Flow temperature sensor",
+          "flow_sensor": "Flow temperature sensors",
           "heat_meters": "Heat or gas meters",
           "gas_factor": "Heat from 1 m³ of gas",
-          "return_sensor": "Return temperature sensor"
+          "return_sensor": "Return temperature sensors"
         },
         "data_description": {
           "outdoor_sensors": "With more than one, the coldest counts in each hour. Only hours that all of them have count, so do not add one after a renovation.",
           "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg.",
-          "flow_sensor": "The temperature of the water that goes to the radiators.",
+          "flow_sensor": "The temperature of the water that goes to the radiators. If a new sensor takes the place of an old one, for example with a heat pump, add it after the old one and keep both. The old one holds the time before.",
           "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
           "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler.",
-          "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows."
+          "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows. Keep old sensors here too."
         },
         "sections": {
           "reminder": {
             "name": "Weekly gas reading",
-            "description": "A notification on your phone that takes the gas meter reading as a reply.",
+            "description": "A notification on your phone that takes the gas meter reading as a reply. It pauses in warm weeks.",
             "data": {
               "enabled": "Remind me every week",
               "phones": "Phones",
@@ -87,14 +89,15 @@
               "time": "Time"
             },
             "data_description": {
-              "phones": "Phones with the Home Assistant app. The first reply is saved for all."
+              "phones": "Phones with the Home Assistant app. The first reply is saved. A later one is told so."
             }
           }
         }
       }
     },
     "error": {
-      "no_phones": "Select at least one phone for the weekly gas reading, or turn it off."
+      "no_phones": "Select at least one phone for the weekly gas reading, or turn it off.",
+      "no_outdoor": "Select at least one outdoor thermometer."
     }
   },
   "config_subentries": {
@@ -121,13 +124,17 @@
             "demand_sensor": "Valve or heating demand"
           },
           "data_description": {
-            "target_temperature": "The temperature that the room must hold on the coldest day. It starts at the temperature that the room usually has.",
-            "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator."
+            "target_temperature": "The temperature that the room must hold on the coldest day. It starts at the temperature that the room usually has, but not below 20 °C.",
+            "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator.",
+            "temperature_sensor": "If a new thermometer takes the place of an old one, add it after the old one and keep both. Put it in the same place."
           }
         }
       },
       "abort": {
         "reconfigure_successful": "The room is saved."
+      },
+      "error": {
+        "no_thermometer": "Select a thermometer."
       }
     },
     "curve": {
@@ -144,13 +151,15 @@
             "start": "In use since",
             "design_flow": "Flow temperature on the coldest day",
             "offset": "Parallel shift",
-            "spread": "Difference between flow and return"
+            "spread": "Difference between flow and return",
+            "night_reduction": "Cooler at night by"
           },
           "data_description": {
-            "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
+            "design_flow": "On a Buderus RC35 this is “Auslegung”. Enter the setting for the day.",
             "offset": "How many K the whole flow curve is moved up. Mostly 0.",
             "spread": "Read both at the boiler on a cold day. 5 K is usual.",
-            "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day."
+            "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day.",
+            "night_reduction": "How much cooler the water is from 22:00 to 6:00, in K. 0 if the heating runs the same day and night. If you set a room temperature for the night, 2.5 K for each K is a good guess."
           }
         },
         "reconfigure": {
@@ -159,13 +168,15 @@
             "start": "In use since",
             "design_flow": "Flow temperature on the coldest day",
             "offset": "Parallel shift",
-            "spread": "Difference between flow and return"
+            "spread": "Difference between flow and return",
+            "night_reduction": "Cooler at night by"
           },
           "data_description": {
-            "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
+            "design_flow": "On a Buderus RC35 this is “Auslegung”. Enter the setting for the day.",
             "offset": "How many K the whole flow curve is moved up. Mostly 0.",
             "spread": "Read both at the boiler on a cold day. 5 K is usual.",
-            "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day."
+            "start": "Results need 10 nights after this day. If you set the curve weeks ago, enter that day.",
+            "night_reduction": "How much cooler the water is from 22:00 to 6:00, in K. 0 if the heating runs the same day and night. If you set a room temperature for the night, 2.5 K for each K is a good guess."
           }
         }
       },
@@ -182,17 +193,17 @@
       "step": {
         "user": {
           "title": "Change to the house",
-          "description": "Work that changes how the house keeps its heat, for example new windows.",
+          "description": "Work that changes how the house keeps its heat, for example new windows.\n\nSo that the result is right:\n- Leave all thermometers where they are.\n- Keep the valves open, before and after.\n- If you lower the heating curve after the work, add the new curve.",
           "data": {
             "name": "Name",
             "start": "First day",
             "end": "Last day",
             "new_heating": "New heat source, pump or water flow",
-            "changed_rooms": "Rooms with a new radiator or without their old valve"
+            "changed_rooms": "Rooms with a new radiator, or with an old valve that was often closed"
           },
           "data_description": {
             "start": "Nights during the work do not count.",
-            "new_heating": "For example a heat pump, a new pump or a hydraulic balancing. The comparison then has a larger error.",
+            "new_heating": "For example a heat pump, a new controller, a new pump or a hydraulic balancing. The comparison then has a larger error, and the heating curve must be entered again.",
             "changed_rooms": "For these rooms, the needed flow temperature is compared, but not the heat loss."
           }
         },
@@ -203,17 +214,18 @@
             "start": "First day",
             "end": "Last day",
             "new_heating": "New heat source, pump or water flow",
-            "changed_rooms": "Rooms with a new radiator or without their old valve"
+            "changed_rooms": "Rooms with a new radiator, or with an old valve that was often closed"
           },
           "data_description": {
             "start": "Nights during the work do not count.",
-            "new_heating": "For example a heat pump, a new pump or a hydraulic balancing. The comparison then has a larger error.",
+            "new_heating": "For example a heat pump, a new controller, a new pump or a hydraulic balancing. The comparison then has a larger error, and the heating curve must be entered again.",
             "changed_rooms": "For these rooms, the needed flow temperature is compared, but not the heat loss."
           }
         }
       },
       "error": {
-        "end_before_start": "The last day is before the first day."
+        "end_before_start": "The last day is before the first day.",
+        "same_name": "There is already a change with this name."
       },
       "abort": {
         "reconfigure_successful": "The change is saved."
@@ -280,6 +292,9 @@
     },
     "reading_exists": {
       "message": "There is already a reading in this hour."
+    },
+    "too_much_gas": {
+      "message": "That would be {rate} m³ a day. Is a decimal point missing?"
     }
   },
   "services": {
@@ -319,7 +334,7 @@
   "issues": {
     "silent_sensors": {
       "title": "House Fingerprint gets no data from a sensor",
-      "description": "These sensors have no statistics from the last 3 days:\n\n{sensors}\n\nThe battery can be empty, or the sensor was renamed or removed. Nights without them do not count. If a sensor was renamed or replaced, select it again in the settings of House Fingerprint."
+      "description": "These sensors have no statistics from the last 3 days:\n\n{sensors}\n\nThe battery can be empty, or the sensor was renamed or removed. Nights without them do not count. If a sensor was replaced, open the settings of House Fingerprint and add the new one after the old one."
     }
   }
 }
