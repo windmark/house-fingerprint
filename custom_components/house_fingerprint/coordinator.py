@@ -1,0 +1,312 @@
+"""Reads the statistics and turns them into one report."""
+
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from dataclasses import asdict
+from datetime import UTC, date, datetime
+from typing import Any
+
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import (
+    get_metadata,
+    statistics_during_period,
+)
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.const import CONF_NAME, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from . import core
+from .const import (
+    CONF_DEMAND,
+    CONF_DESIGN,
+    CONF_DESIGN_FLOW,
+    CONF_END,
+    CONF_FLOW,
+    CONF_GAS_FACTOR,
+    CONF_METERS,
+    CONF_NEW_RADIATORS,
+    CONF_OFFSET,
+    CONF_OUTDOOR,
+    CONF_START,
+    CONF_TARGET,
+    CONF_TEMPERATURE,
+    DEFAULT_GAS_FACTOR,
+    DOMAIN,
+    SUBENTRY_CHANGE,
+    SUBENTRY_CURVE,
+    SUBENTRY_ROOM,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+type FingerprintConfigEntry = ConfigEntry[FingerprintCoordinator]
+type Report = dict[str, Any]
+type Readings = dict[int, float]
+
+# Before any statistics: Home Assistant has kept them since 2021.
+EVER = datetime(2020, 1, 1, tzinfo=UTC)
+
+
+def readings_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, float]]:
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.readings")
+
+
+class FingerprintCoordinator(DataUpdateCoordinator[Report]):
+    config_entry: FingerprintConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: FingerprintConfigEntry) -> None:
+        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN)
+        self._store = readings_store(hass, entry.entry_id)
+        self.readings: Readings = {}
+
+    async def _async_setup(self) -> None:
+        stored = await self._store.async_load() or {}
+        self.readings = {int(time): value for time, value in stored.items()}
+
+    async def async_save_readings(self, readings: Readings) -> None:
+        self.readings = readings
+        await self._store.async_save({str(t): v for t, v in readings.items()})
+        await self.async_refresh()
+
+    async def async_scheduled_refresh(self, _now: datetime) -> None:
+        await self.async_refresh()
+
+    async def _async_update_data(self) -> Report:
+        return await get_instance(self.hass).async_add_executor_job(
+            self._report, dict(self.readings)
+        )
+
+    def _subentries(self, kind: str) -> list[ConfigSubentry]:
+        return [
+            s for s in self.config_entry.subentries.values() if s.subentry_type == kind
+        ]
+
+    def _hourly(
+        self, entity_id: str | None, start: datetime = EVER
+    ) -> dict[int, float]:
+        if not entity_id:
+            return {}
+        rows = statistics_during_period(
+            self.hass,
+            start,
+            None,
+            {entity_id},
+            "hour",
+            {"temperature": UnitOfTemperature.CELSIUS},
+            {"mean"},
+        ).get(entity_id, [])
+        return {
+            int(row["start"]): mean
+            for row in rows
+            if (mean := row.get("mean")) is not None
+        }
+
+    def _outdoor(self) -> dict[int, float]:
+        """The coldest thermometer of each hour: the sun only ever warms one."""
+        coldest: dict[int, float] = {}
+        for entity_id in self.config_entry.options[CONF_OUTDOOR]:
+            for hour, value in self._hourly(entity_id).items():
+                coldest[hour] = min(value, coldest.get(hour, value))
+        return coldest
+
+    def _heat_by_day(self) -> dict[date, float]:
+        """Heat from all meters, in kWh, on whole days."""
+        options = self.config_entry.options
+        meters: list[str] = options.get(CONF_METERS) or []
+        if not meters:
+            return {}
+        units = {
+            entity_id: meta["unit_class"]
+            for entity_id, (_, meta) in get_metadata(
+                self.hass, statistic_ids=set(meters)
+            ).items()
+        }
+        rows = statistics_during_period(
+            self.hass,
+            EVER,
+            dt_util.start_of_local_day(),
+            set(meters),
+            "day",
+            {"energy": "kWh", "volume": "m³"},
+            {"change"},
+        )
+        total: dict[date, float] = defaultdict(float)
+        for entity_id, days in rows.items():
+            factor = (
+                options.get(CONF_GAS_FACTOR, DEFAULT_GAS_FACTOR)
+                if units.get(entity_id) == "volume"
+                else 1.0
+            )
+            # A meter's first day is not whole.
+            for row in days[1:]:
+                if (change := row.get("change")) is not None:
+                    day = dt_util.as_local(dt_util.utc_from_timestamp(row["start"]))
+                    total[day.date()] += change * factor
+        return total
+
+    def _report(self, readings: Readings) -> Report:
+        """Runs in the recorder's executor."""
+        options = self.config_entry.options
+        design = float(options[CONF_DESIGN])
+        tz = dt_util.get_default_time_zone()
+        curves = [
+            core.Curve(
+                date.fromisoformat(s.data[CONF_START]),
+                float(s.data[CONF_DESIGN_FLOW]),
+                float(s.data.get(CONF_OFFSET, 0)),
+            )
+            for s in self._subentries(SUBENTRY_CURVE)
+        ]
+        change_entries = self._subentries(SUBENTRY_CHANGE)
+        changes = [
+            core.Change(
+                s.data[CONF_NAME],
+                date.fromisoformat(s.data[CONF_START]),
+                date.fromisoformat(s.data[CONF_END]),
+            )
+            for s in change_entries
+        ]
+        today = dt_util.now().date()
+        phase = sum(c.end < today for c in changes)
+
+        outdoor = self._outdoor()
+        flow = self._hourly(options.get(CONF_FLOW))
+        starts = [dt_util.start_of_local_day(c.start) for c in curves] + [
+            dt_util.utc_from_timestamp(h) for h in list(flow)[:1]
+        ]
+
+        rooms = []
+        for entry in self._subentries(SUBENTRY_ROOM):
+            nights = (
+                core.room_nights(
+                    self._hourly(entry.data[CONF_TEMPERATURE], min(starts)),
+                    outdoor,
+                    flow,
+                    self._hourly(entry.data.get(CONF_DEMAND), min(starts)),
+                    curves,
+                    design,
+                    tz,
+                )
+                if starts
+                else []
+            )
+            swapped = {
+                s.data[CONF_NAME]
+                for s in change_entries
+                if entry.subentry_id in s.data.get(CONF_NEW_RADIATORS, [])
+            }
+            rooms.append(_room(entry, nights, changes, swapped, phase, design))
+
+        return {
+            "design_temperature": design,
+            "knows_flow": bool(starts),
+            "phase": phase,
+            "changes": [
+                asdict(c) | {"done": c.end < today}
+                for c in sorted(changes, key=lambda c: c.end)
+            ],
+            "rooms": rooms,
+            **_limit(rooms),
+            "house": self._house(outdoor, readings, changes, phase, design),
+        }
+
+    def _house(
+        self,
+        outdoor: dict[int, float],
+        readings: Readings,
+        changes: list[core.Change],
+        phase: int,
+        design: float,
+    ) -> Report:
+        tz = dt_util.get_default_time_zone()
+        factor = self.config_entry.options.get(CONF_GAS_FACTOR, DEFAULT_GAS_FACTOR)
+        # One kind of period in one fit: a day of a meter, or a manual reading.
+        meter = core.by_phase(
+            core.meter_days(self._heat_by_day(), outdoor, tz), changes
+        )
+        manual = core.by_phase(
+            core.reading_periods(readings, factor, outdoor, tz), changes
+        )
+        phases = {
+            **manual,
+            **{p: d for p, d in meter.items() if len(d) >= core.MIN_DAYS},
+        }
+        phases = dict(sorted(phases.items()))
+        report: Report = {
+            "has_meter": bool(self.config_entry.options.get(CONF_METERS)),
+            "periods": len(phases.get(phase, [])),
+            "readings": len(readings),
+            "last_reading": (
+                {"time": max(readings), "value": readings[max(readings)]}
+                if readings
+                else None
+            ),
+            "comparisons": [
+                _comparison(c) for c in core.compare_house(phases, changes, design)
+            ],
+        }
+        for number, periods in reversed(phases.items()):
+            if fit := core.fit_house(periods, design):
+                return report | asdict(fit) | {"periods": len(periods), "phase": number}
+        return report
+
+
+def _comparison(result: core.Comparison) -> Report:
+    return asdict(result) | {"clear": result.clear}
+
+
+def _room(
+    entry: ConfigSubentry,
+    nights: list[core.Night],
+    changes: list[core.Change],
+    swapped: set[str],
+    phase: int,
+    design: float,
+) -> Report:
+    target = float(entry.data[CONF_TARGET])
+    phases = core.by_phase(nights, changes)
+    report: Report = {
+        "id": entry.subentry_id,
+        "name": entry.data[CONF_NAME],
+        "target": target,
+        "nights": len(phases.get(phase, [])),
+        "nights_needed": core.MIN_NIGHTS,
+        "comparisons": [
+            _comparison(c) | {"new_radiator": not swapped.isdisjoint(c.changes)}
+            for c in core.compare_room(phases, changes, target, design)
+        ],
+    }
+    for number, group in reversed(phases.items()):
+        if fit := core.best_fit(group):
+            flow, error = core.needed_flow(fit, target, design)
+            return report | {
+                "phase": number,
+                "needed_flow": flow,
+                "needed_flow_error": error,
+                "ratio": fit.ratio,
+                "fit_nights": fit.nights,
+                "coldest_night": fit.coldest,
+                "source": fit.source,
+            }
+    return report
+
+
+def _limit(rooms: list[Report]) -> Report:
+    """The room that needs the hottest water, among those measured last."""
+    known = [r for r in rooms if "needed_flow" in r]
+    if not known:
+        return {"needed_flow": None, "limiting_room": None}
+    newest = max(r["phase"] for r in known)
+    worst = max(
+        (r for r in known if r["phase"] == newest), key=lambda r: r["needed_flow"]
+    )
+    return {
+        "needed_flow": worst["needed_flow"],
+        "needed_flow_error": worst["needed_flow_error"],
+        "limiting_room": worst["name"],
+    }

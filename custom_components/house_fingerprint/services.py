@@ -1,0 +1,100 @@
+"""Actions: read the results, and note the gas meter by hand."""
+
+from __future__ import annotations
+
+import voluptuous as vol
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.json import json_dumps
+from homeassistant.util import dt as dt_util
+from homeassistant.util.json import JsonObjectType, json_loads_object
+
+from .const import DOMAIN
+from .coordinator import FingerprintCoordinator
+
+ATTR_VALUE = "value"
+ATTR_TIME = "time"
+
+
+def _coordinator(hass: HomeAssistant) -> FingerprintCoordinator:
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            coordinator: FingerprintCoordinator = entry.runtime_data
+            return coordinator
+    raise ServiceValidationError(
+        translation_domain=DOMAIN, translation_key="not_loaded"
+    )
+
+
+def _hour(call: ServiceCall) -> int:
+    """The full hour nearest to the reading, as statistics are hourly."""
+    time = call.data.get(ATTR_TIME)
+    now = dt_util.utcnow().timestamp()
+    stamp = dt_util.as_utc(time).timestamp() if time else now
+    if stamp > now:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="future_reading"
+        )
+    return round(stamp / 3600) * 3600
+
+
+@callback
+def async_setup_services(hass: HomeAssistant) -> None:
+    async def get_results(_call: ServiceCall) -> ServiceResponse:
+        # Dates become text, so the answer can go over the WebSocket.
+        result: JsonObjectType = json_loads_object(json_dumps(_coordinator(hass).data))
+        return result
+
+    async def add_reading(call: ServiceCall) -> None:
+        coordinator = _coordinator(hass)
+        time, value = _hour(call), call.data[ATTR_VALUE]
+        others = {t: v for t, v in coordinator.readings.items() if t != time}
+        if any((v > value) if t < time else (v < value) for t, v in others.items()):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="reading_out_of_order"
+            )
+        await coordinator.async_save_readings(others | {time: value})
+
+    async def remove_reading(call: ServiceCall) -> None:
+        coordinator = _coordinator(hass)
+        time = _hour(call)
+        if time not in coordinator.readings:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_such_reading"
+            )
+        await coordinator.async_save_readings(
+            {t: v for t, v in coordinator.readings.items() if t != time}
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        "get_results",
+        get_results,
+        schema=vol.Schema({}),
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "add_meter_reading",
+        add_reading,
+        schema=vol.Schema(
+            {
+                vol.Required(ATTR_VALUE): vol.All(vol.Coerce(float), vol.Range(min=0)),
+                vol.Optional(ATTR_TIME): cv.datetime,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "remove_meter_reading",
+        remove_reading,
+        schema=vol.Schema({vol.Required(ATTR_TIME): cv.datetime}),
+    )
