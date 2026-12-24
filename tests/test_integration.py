@@ -12,6 +12,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -341,6 +342,44 @@ async def test_wrong_readings_are_refused(recorded):
         )
     await add(5000.5)
     assert (await results(recorded))["house"]["readings"][-1]["value"] == 5000.5
+
+
+async def test_a_saved_reading_can_be_corrected(recorded):
+    """The value, and the day it was read, as the card sends them."""
+    await set_up(recorded, study())
+
+    async def add(value, time, **more):
+        data = {"value": value, "time": time, **more}
+        await recorded.services.async_call(
+            DOMAIN, "add_meter_reading", data, blocking=True
+        )
+
+    async def saved():
+        readings = (await results(recorded))["house"]["readings"]
+        return [
+            (
+                dt_util.as_local(dt_util.utc_from_timestamp(r["time"])).isoformat()[
+                    :13
+                ],
+                r["value"],
+            )
+            for r in readings
+        ]
+
+    await add(5000, "2027-01-10T07:30:00.000Z")
+    await add(51331, "2027-01-20T07:00:00.000Z")
+    assert await saved() == [("2027-01-10T08", 5000), ("2027-01-20T08", 51331)]
+    # The typo is corrected, and it was read the day before.
+    await add(5133.1, "2027-01-19T07:00:00Z", replaces="2027-01-20T07:00:00Z")
+    assert await saved() == [("2027-01-10T08", 5000), ("2027-01-19T08", 5133.1)]
+    # A correction must fit the others, and must not swallow one of them.
+    with pytest.raises(ServiceValidationError, match=r"10 January 2027.*5000 m³"):
+        await add(4000, "2027-01-19T07:00:00Z", replaces="2027-01-19T07:00:00Z")
+    with pytest.raises(ServiceValidationError, match="already a reading"):
+        await add(5133.1, "2027-01-10T07:00:00Z", replaces="2027-01-19T07:00:00Z")
+    with pytest.raises(ServiceValidationError, match="no reading"):
+        await add(5133.1, "2027-01-19T07:00:00Z", replaces="2027-01-15T07:00:00Z")
+    assert len(await saved()) == 2
 
 
 async def test_it_refreshes_after_the_night(recorded, freezer):
