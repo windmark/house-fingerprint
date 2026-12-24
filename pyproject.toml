@@ -62,7 +62,5 @@ follow_imports = "skip"
 pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-# Each test file stays on one worker with -n, so its module-scoped fixtures
-# are built once.
 addopts = "--dist loadfile"
 asyncio_default_fixture_loop_scope = "function"

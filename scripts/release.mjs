@@ -1,7 +1,6 @@
 /** Picks the next version, updates the release files and writes release notes. */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 
 const CHANGELOG_PATH = "CHANGELOG.md";
 const MANIFEST_PATH = "custom_components/house_fingerprint/manifest.json";
@@ -32,7 +31,7 @@ function releasedVersions() {
  * Setting the manifest to an unreleased version in a pull request releases
  * exactly that version, which is how to make a patch or major release.
  */
-export function nextVersion(current, released) {
+function nextVersion(current, released) {
   const latest = released.sort(compareVersions).at(-1);
   if (!released.includes(current)) {
     if (latest && compareVersions(current, latest) <= 0) {
@@ -51,7 +50,7 @@ export function nextVersion(current, released) {
  * heading, and those notes. A release with no notes (only internal changes)
  * says so, rather than leave an empty heading.
  */
-export function moveUnreleased(changelog, version, date) {
+function moveUnreleased(changelog, version, date) {
   const start = changelog.indexOf(UNRELEASED);
   if (start === -1) {
     throw new Error("CHANGELOG.md must contain an Unreleased section.");
@@ -92,5 +91,4 @@ function release() {
   console.log(`Releasing v${version}`);
 }
 
-// Run as the release step; imported (by the tests), only the functions.
-if (import.meta.url === pathToFileURL(process.argv[1]).href) release();
+release();
