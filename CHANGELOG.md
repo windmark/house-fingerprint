@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- The text of a room on the card says plainly what the room gets and what you want.
+
+### Fixed
+
+- A room was red on the card if it would miss the wanted temperature by only a fraction of a degree.
+
 ## [0.10.0] - 2026-12-24
 
 ### Changed

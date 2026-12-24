@@ -166,6 +166,13 @@
   const degrees = (t) => `${num(t, t % 1 ? 1 : 0)} °C`;
   const measured = (room) => room.needed_flow !== undefined;
 
+  // How far a room stays below the wanted temperature. Less than half a degree
+  // says nothing, as the needed water is only known to some degrees.
+  const shortBy = (room, flow, outdoor) =>
+    room.target - roomAt(room.ratio, flow, outdoor, room.half_spread);
+  const isCold = (room, flow, outdoor) =>
+    measured(room) && shortBy(room, flow, outdoor) >= 0.5;
+
   // Where the scale of the rooms begins and ends
   const scaleOf = (r, flow) => {
     const all = r.rooms.filter(measured).map((x) => x.needed_flow);
@@ -176,17 +183,33 @@
   const roomMore = (room, flow, outdoor) => {
     const lines = [];
     if (measured(room)) {
-      const got = roomAt(room.ratio, flow, outdoor, room.half_spread);
+      const short = shortBy(room, flow, outdoor);
+      const digits = short >= 0.5 ? 1 : 0;
       lines.push(
-        `${num(outdoor)} °C outside, ${num(flow)} °C water: about ${num(
-          got,
-        )} °C inside. You want ${degrees(room.target)}.`,
-        `Needs ${room.held_back ? "at most " : ""}${num(
-          room.needed_flow,
-        )} ± ${num(room.needed_flow_error)} °C water.`,
+        `On a ${num(outdoor)} °C day with ${num(
+          flow,
+        )} °C water in the radiators, this room gets about ${num(
+          room.target - short,
+          digits,
+        )} °C. ${
+          short >= 0.5
+            ? `You want ${degrees(room.target)}.`
+            : short > -0.5
+              ? "That is what you want."
+              : `That is more than the ${degrees(room.target)} you want.`
+        }`,
+        Math.abs(short) < 0.5
+          ? `The needed water is only known to ± ${num(
+              room.needed_flow_error,
+            )} °C.`
+          : `For ${degrees(room.target)}, the water needs ${
+              room.held_back ? "at most " : ""
+            }${num(room.needed_flow)} °C (±\u00a0${num(
+              room.needed_flow_error,
+            )}).`,
       );
       const factor = radiatorFactor(room, flow, outdoor);
-      if (factor >= 1.05 && factor <= 5)
+      if (isCold(room, flow, outdoor) && factor <= 5)
         lines.push(`Or a radiator ${num(factor, 1)}\u00a0×\u00a0as strong.`);
       if (room.held_back)
         lines.push("Its valve or the water did not follow the heating curve.");
@@ -199,7 +222,11 @@
   const roomRow = (room, flow, outdoor, [low, high], open) => {
     const at = (t) => ((t - low) / (high - low)) * 100;
     const need = Math.round(room.needed_flow);
-    const state = !room.counts ? "out" : need > flow ? "cold" : "";
+    const state = !room.counts
+      ? "out"
+      : isCold(room, flow, outdoor)
+        ? "cold"
+        : "";
     const chip = measured(room)
       ? `<i style="left:${at(flow)}%"></i><b class="${state}" style="left:${at(
           need,
@@ -208,7 +235,9 @@
           room.nights_needed
         } nights</em>`;
     const says = measured(room)
-      ? `needs ${need} °C water, ${need > flow ? "too cold" : "warm enough"}`
+      ? `needs ${need} °C water, ${
+          isCold(room, flow, outdoor) ? "too cold" : "warm enough"
+        }`
       : `${Math.min(room.nights, room.nights_needed)} of ${
           room.nights_needed
         } nights`;
@@ -425,6 +454,7 @@
   class HouseFingerprintCard extends HTMLElement {
     static roomAt = roomAt;
     static radiatorFactor = radiatorFactor;
+    static isCold = isCold;
     static getStubConfig = () => ({});
     static getConfigForm = () => ({
       schema: [
@@ -695,7 +725,7 @@
       const root = this.shadowRoot;
       const need = (x) => x.needed_flow ?? -1;
       const cold = r.rooms.filter(
-        (x) => x.counts && Math.round(need(x)) > this._flow,
+        (x) => x.counts && isCold(x, this._flow, r.design_temperature),
       ).length;
       const output = root.querySelector("output");
       if (output)
