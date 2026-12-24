@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-24
+
 ### Added
 
 - The card takes the date of a gas reading, so readings from the past can be added. Tap a saved reading to change or remove it.
