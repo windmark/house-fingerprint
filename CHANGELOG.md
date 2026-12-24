@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.9.0] - 2026-12-24
+
 ### Added
 
 - The card suggests the next setting of the heating curve: a small step, and only if the measured rooms stay warm enough.
