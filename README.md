@@ -58,7 +58,7 @@ A room needs 10 good nights. A night is good if it is cold, the heating is on an
 
 The card says "at most" if a valve seems to hold a room back. The room then needs cooler water than the number tells.
 
-Below the slider, a room that stays too cold also shows how much stronger its radiator must be.
+**Rooms** on the card shows the water temperature that each room needs, on one scale. Move the slider: a red room would be too cold on the coldest day. Tap a room to see its details, also how much stronger its radiator must be.
 
 Check the temperature that you want in each room. For a room with floor heating, or one that you keep cool on purpose, switch off **Counts for the house** in its settings.
 
