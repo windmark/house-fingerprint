@@ -2,27 +2,57 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up House Fingerprint",
-        "description": "Pick the sensors that you have. You can change everything later. After the setup, add your heating curve if you have no flow temperature sensor.",
+        "title": "Your rooms",
+        "description": "These are the thermometers that were found, the best one of each area. Clear the rooms that you do not heat. If a room uses the wrong thermometer, you can change it after the setup.",
         "data": {
+          "rooms": "Rooms",
+          "more_rooms": "More thermometers, if a room is missing",
           "outdoor_sensors": "Outdoor thermometers",
-          "rooms": "Room thermometers",
-          "design_temperature": "Coldest day to plan for",
+          "design_temperature": "Coldest day to plan for"
+        },
+        "data_description": {
+          "more_rooms": "For thermometers that have no area in Home Assistant.",
+          "outdoor_sensors": "With more than one, the coldest counts in each hour. Only hours that all of them have count, so do not add one after a renovation.",
+          "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg."
+        }
+      },
+      "water": {
+        "title": "Your heating water",
+        "description": "How warm is the water that goes to the radiators? The results need this.",
+        "menu_options": {
+          "curve": "I know the heating curve",
+          "sensors": "I have a flow temperature sensor",
+          "later": "Add this later"
+        }
+      },
+      "curve": {
+        "title": "Heating curve",
+        "description": "The setting that your controller has now. Past nights count from the day it was set. You can add older settings after the setup.",
+        "data": {
+          "design_flow": "Flow temperature on the coldest day",
+          "start": "Set on",
+          "spread": "Difference between flow and return"
+        },
+        "data_description": {
+          "design_flow": "On a Buderus RC35 this is “Auslegung”. If the heating runs cooler at night, enter the night curve: only the hours from 0:00 to 6:00 count.",
+          "spread": "Read both at the boiler on a cold day. 5 K is usual."
+        }
+      },
+      "sensors": {
+        "title": "Water temperature sensors",
+        "data": {
           "flow_sensor": "Flow temperature sensor",
-          "heat_meters": "Heat or gas meters",
-          "gas_factor": "Heat from 1 m³ of gas",
           "return_sensor": "Return temperature sensor"
         },
         "data_description": {
-          "outdoor_sensors": "With more than one, the coldest counts in each hour. Only hours that all of them have count, so do not add one after a renovation.",
-          "rooms": "One for each room. The room gets the name of its area.",
-          "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg.",
           "flow_sensor": "The temperature of the water that goes to the radiators.",
-          "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
-          "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler.",
           "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows."
         }
       }
+    },
+    "error": {
+      "no_rooms": "Select at least one room.",
+      "no_outdoor": "Select at least one outdoor thermometer."
     }
   },
   "options": {
@@ -57,16 +87,10 @@
       "entry_type": "Room",
       "step": {
         "user": {
-          "title": "Room",
+          "title": "Add room",
+          "description": "The name, the target temperature and the valve are filled in for you. You can change them after this.",
           "data": {
-            "name": "Name",
-            "temperature_sensor": "Thermometer",
-            "target_temperature": "Target temperature",
-            "demand_sensor": "Valve or heating demand"
-          },
-          "data_description": {
-            "target_temperature": "The temperature that the room must hold on the coldest day.",
-            "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator."
+            "temperature_sensor": "Thermometer"
           }
         },
         "reconfigure": {
@@ -78,7 +102,7 @@
             "demand_sensor": "Valve or heating demand"
           },
           "data_description": {
-            "target_temperature": "The temperature that the room must hold on the coldest day.",
+            "target_temperature": "The temperature that the room must hold on the coldest day. It starts at the temperature that the room usually has.",
             "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator."
           }
         }
@@ -190,7 +214,7 @@
         "name": "Heat load on the coldest day"
       },
       "room_needed_flow": {
-        "name": "Needed flow temperature"
+        "name": "{room} needed flow temperature"
       }
     }
   },
