@@ -14,6 +14,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .coordinator import FingerprintConfigEntry, FingerprintCoordinator, readings_store
+from .reminder import async_setup_reminder
 from .services import async_setup_services
 
 PLATFORMS = (Platform.SENSOR,)
@@ -54,6 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FingerprintConfigEntry) 
             hass, coordinator.async_scheduled_refresh, hour=7, minute=0, second=0
         )
     )
+    async_setup_reminder(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

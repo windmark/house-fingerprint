@@ -28,6 +28,11 @@ CONF_END = "end"
 CONF_CHANGED_ROOMS = "changed_rooms"
 CONF_NEW_HEATING = "new_heating"
 
+CONF_REMINDER = "reminder"
+CONF_PHONES = "phones"
+CONF_DAY = "day"
+CONF_TIME = "time"
+
 DEFAULT_DESIGN = -14.0
 DEFAULT_TARGET = 20.0
 DEFAULT_DESIGN_FLOW = 55.0

@@ -75,6 +75,8 @@ After the work, the card compares nights with the same outdoor temperature. It s
 
 Type in the gas meter in the card, with the date that you read it. You can add readings from the past, and tap a saved one to change it. Readings from the same winter, one to four weeks apart, are the most useful. A heat meter or gas meter sensor in the settings gives a result sooner.
 
+To be reminded, turn on **Weekly gas reading** in the settings and select your phone, a day and a time. The notification has a field for the reading, so you do not have to open Home Assistant. On an iPhone, hold the notification to see it. The answer shows the gas used per day, so a typing mistake is easy to see.
+
 The heat loss in W/K is the best proof for windows and insulation, because radiators have no influence on it.
 
 ### Automations and agents
