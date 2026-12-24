@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-24
+
 ### Changed
 
 - The setup finds the best thermometer of each area, the outdoor thermometers and the heating demand by itself. It asks for the heating curve right away.
