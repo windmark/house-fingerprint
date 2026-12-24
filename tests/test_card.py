@@ -51,3 +51,10 @@ def test_a_stronger_radiator_holds_the_target():
     (factor,) = run("radiatorFactor", [(room, 45, -14)])
     assert factor > 1
     assert flow_for(0.31 * factor, 20, -14, 2.5) == pytest.approx(45)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_a_fraction_of_a_degree_is_not_too_cold():
+    room = {"ratio": 0.255, "half_spread": 2.5, "target": 18, "needed_flow": 59.7}
+    cases = [(room, flow, -14) for flow in (60, 59, 57)]
+    assert run("isCold", cases) == [False, False, True]
