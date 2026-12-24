@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.10.0] - 2026-12-24
+
 ### Changed
 
 - A new card: the present heating curve, what the house needs and one next step. All else opens with a tap.
