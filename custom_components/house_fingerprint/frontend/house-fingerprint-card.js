@@ -1,0 +1,379 @@
+/* House Fingerprint card: the needed flow temperature, every room at a flow
+   temperature that you pick, what each change did, and the gas meter.
+   Everything comes from the get_results action. No build step. */
+(() => {
+  "use strict";
+  const DOMAIN = "house_fingerprint";
+  const REFRESH_MS = 10 * 60e3;
+  // The same balance as core.py; tests/test_card.py holds the two together.
+  const EXPONENT = 1.3;
+  const HALF_SPREAD = 2.5;
+  const FREE_HEAT = 2;
+
+  const roomAt = (ratio, flow, outdoor) => {
+    const water = flow - HALF_SPREAD;
+    let low = Math.min(outdoor, water);
+    let high = water;
+    for (let i = 0; i < 40; i++) {
+      const room = (low + high) / 2;
+      if (ratio * (water - room) ** EXPONENT > room - outdoor - FREE_HEAT)
+        low = room;
+      else high = room;
+    }
+    return low;
+  };
+
+  const esc = (text) =>
+    String(text).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+  const num = (value, digits = 0) => {
+    const text = Math.abs(value).toFixed(digits);
+    return value < 0 && Number(text) !== 0 ? `−${text}` : text;
+  };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  const STYLE = `
+    :host { display: block; }
+    ha-card { padding: 16px; display: block; }
+    h2 { font-size: 1.15em; font-weight: 500; margin: 0 0 12px; }
+    h3 { font-size: 1em; font-weight: 500; margin: 0 0 6px; }
+    p { margin: 0; line-height: 1.45; }
+    section + section { margin-top: 18px; padding-top: 16px;
+      border-top: 1px solid var(--divider-color, #ddd); }
+    .soft { color: var(--secondary-text-color, #666); font-size: 0.92em; }
+    .big { font-size: 2.6em; font-weight: 500; line-height: 1.1; margin: 2px 0 4px;
+      font-variant-numeric: tabular-nums; }
+    .big small { font-size: 0.42em; font-weight: 400;
+      color: var(--secondary-text-color, #666); }
+    label.slide { display: flex; justify-content: space-between; gap: 12px;
+      align-items: baseline; }
+    output { font-weight: 500; font-size: 1.25em; white-space: nowrap;
+      font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; height: 32px; margin: 2px 0 6px;
+      accent-color: var(--primary-color, #03a9f4); }
+    .room { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 12px; padding: 7px 0; }
+    .room b { font-weight: 500; font-variant-numeric: tabular-nums; }
+    .room .soft { grid-column: 1 / -1; }
+    .bar { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px;
+      background: var(--divider-color, #ddd); }
+    .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px;
+      background: var(--success-color, #43a047); }
+    .cold .bar i { background: var(--warning-color, #ffa600); }
+    .bar u { position: absolute; top: -3px; width: 2px; height: 12px;
+      background: var(--primary-text-color, #222); }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+    li span:last-child { text-align: right; }
+    .facts { display: flex; gap: 28px; }
+    .facts b { display: block; font-size: 1.5em; font-weight: 500; }
+    form { display: flex; gap: 8px; margin-top: 10px; align-items: end; }
+    form label { flex: 1; min-width: 0; font-size: 0.92em;
+      color: var(--secondary-text-color, #666); }
+    form input { display: block; width: 100%; box-sizing: border-box; font: inherit;
+      font-size: 16px; height: 44px; padding: 0 10px; margin-top: 4px;
+      border-radius: 8px; border: 1px solid var(--divider-color, #ccc);
+      background: transparent; color: var(--primary-text-color, #222); }
+    button { font: inherit; height: 44px; padding: 0 18px; border: 0;
+      border-radius: 8px; cursor: pointer;
+      background: var(--primary-color, #03a9f4);
+      color: var(--text-primary-color, #fff); }
+    .error { color: var(--error-color, #db4437); margin-top: 8px; }
+    :focus-visible { outline: 2px solid var(--primary-color, #03a9f4);
+      outline-offset: 2px; }`;
+
+  // The bar runs from a cold room to a hot one.
+  const LOW = 5;
+  const HIGH = 25;
+  const share = (t) =>
+    Math.min(100, Math.max(0, ((t - LOW) / (HIGH - LOW)) * 100));
+
+  const roomRow = (room, flow, outdoor) => {
+    if (room.needed_flow === undefined) {
+      return `<div class="room"><span>${esc(room.name)}</span>
+        <span class="soft">${room.nights} of ${
+          room.nights_needed
+        } nights</span></div>`;
+    }
+    const got = roomAt(room.ratio, flow, outdoor);
+    const cold = got < room.target - 0.25;
+    return `<div class="room ${cold ? "cold" : ""}">
+      <span>${esc(room.name)}</span><b>${num(got, 1)} °C</b>
+      <div class="bar"><i style="width:${share(got)}%"></i>
+        <u style="left:${share(room.target)}%"></u></div>
+      <span class="soft">Needs ${num(room.needed_flow)} °C water for ${num(
+        room.target,
+        room.target % 1 ? 1 : 0,
+      )} °C</span></div>`;
+  };
+
+  const effect = (c) => {
+    if (c.heat_loss === null)
+      return `<span class="soft">Waiting for nights that can be compared</span>`;
+    const flow =
+      c.flow_before === null
+        ? ""
+        : `${num(c.flow_before)} → ${num(c.flow_after)} °C water`;
+    // With another radiator, the balance no longer tells the heat loss alone.
+    if (c.new_radiator && c.clear)
+      return `<span>${flow}<br><span class="soft">With the new radiator</span></span>`;
+    const words = c.clear
+      ? `${num(Math.abs(c.heat_loss * 100))} % ${
+          c.heat_loss < 0 ? "less" : "more"
+        } heat lost`
+      : "No clear change";
+    return `<span>${words}<br><span class="soft">± ${num(c.error * 100)} %${
+      flow && `, ${flow}`
+    }</span></span>`;
+  };
+
+  const changesPart = (r) => {
+    const groups = new Map();
+    const add = (name, c) => {
+      const key = c.changes.join(" + ");
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(`<li><span>${esc(name)}</span>${effect(c)}</li>`);
+    };
+    r.house.comparisons.forEach((c) => add("Whole house", c));
+    r.rooms.forEach((room) =>
+      room.comparisons.forEach((c) => add(room.name, c)),
+    );
+    const seen = new Set(
+      [r.house, ...r.rooms].flatMap((x) =>
+        x.comparisons.flatMap((c) => c.changes),
+      ),
+    );
+    let html = [...groups]
+      .map(([name, rows]) => `<h3>${esc(name)}</h3><ul>${rows.join("")}</ul>`)
+      .join("");
+    const waiting = r.changes.filter((c) => !seen.has(c.name));
+    html += waiting
+      .map((c) => {
+        const ready = r.rooms.filter((x) => x.nights >= x.nights_needed).length;
+        const state = c.done
+          ? `Done. Now it needs ${
+              r.rooms[0]?.nights_needed ?? 10
+            } cold nights to compare.`
+          : `Planned. The nights before it are recorded: ${ready} of ${plural(
+              r.rooms.length,
+              "room",
+            )} ready.`;
+        return `<h3>${esc(c.name)}</h3><p class="soft">${state}</p>`;
+      })
+      .join("");
+    return (
+      html ||
+      `<h3>Before and after</h3><p class="soft">Do you plan new windows or a heat pump?
+        Add it as a change in the settings of House Fingerprint. The nights before it can only be recorded before the work starts.</p>`
+    );
+  };
+
+  const housePart = (r) => {
+    const h = r.house;
+    const facts =
+      h.heat_loss === undefined
+        ? `<p class="soft">${
+            h.has_meter
+              ? "Collecting mild and cold days from your meter."
+              : "Type in the gas meter about once a week. After 7 readings with mild and cold weeks, you see what the whole house loses."
+          }</p>`
+        : `<div class="facts"><div><b>${num(h.heat_loss)} W/K</b>
+            <span class="soft">heat loss, ± ${num(
+              h.heat_loss_error,
+            )}</span></div>
+            <div><b>${num(h.heat_load, 1)} kW</b><span class="soft">at ${num(
+              r.design_temperature,
+            )} °C, with hot water</span></div></div>`;
+    const last = h.last_reading
+      ? `Last: ${esc(h.last_reading.value)} on ${new Date(
+          h.last_reading.time * 1000,
+        ).toLocaleDateString()}`
+      : "No reading yet";
+    if (h.has_meter) return `<h3>Whole house</h3>${facts}`;
+    return `<h3>Whole house</h3>${facts}
+      <form><label>Gas meter in m³ (${last})
+        <input name="value" inputmode="decimal" autocomplete="off" required></label>
+        <button>Save</button></form><p class="error" role="alert" hidden></p>`;
+  };
+
+  class HouseFingerprintCard extends HTMLElement {
+    static roomAt = roomAt;
+    static getStubConfig = () => ({});
+    static getConfigForm = () => ({
+      schema: [
+        { name: "title", selector: { text: {} } },
+        {
+          name: "flow",
+          selector: { number: { min: 30, max: 75, unit_of_measurement: "°C" } },
+        },
+        { name: "show_house", default: true, selector: { boolean: {} } },
+      ],
+      computeLabel: (s) =>
+        ({
+          title: "Title",
+          flow: "Flow temperature to start from",
+          show_house: "Show the whole house and the gas meter",
+        })[s.name],
+    });
+
+    setConfig(config) {
+      this._config = config;
+      this._flow = config.flow === undefined ? undefined : Number(config.flow);
+      if (this._report) this._draw();
+    }
+
+    set hass(hass) {
+      const first = !this._hass;
+      this._hass = hass;
+      if (first && this.isConnected) this._load();
+    }
+
+    connectedCallback() {
+      if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+      if (this._hass) this._load();
+      this._timer = setInterval(() => this._load(), REFRESH_MS);
+    }
+
+    disconnectedCallback() {
+      clearInterval(this._timer);
+    }
+
+    getCardSize() {
+      return 8;
+    }
+
+    async _load() {
+      try {
+        const answer = await this._hass.connection.sendMessagePromise({
+          type: "call_service",
+          domain: DOMAIN,
+          service: "get_results",
+          service_data: {},
+          return_response: true,
+        });
+        this._report = answer.response;
+        // A person who types a reading or moves the slider is not disturbed.
+        if (!this.shadowRoot.activeElement) this._draw();
+      } catch (error) {
+        if (!this._report) this._message(error.message || "No answer");
+      }
+    }
+
+    _message(text) {
+      this.shadowRoot.innerHTML = `<style>${STYLE}</style>
+        <ha-card><p class="soft">${esc(text)}</p></ha-card>`;
+    }
+
+    _draw() {
+      const r = this._report;
+      const root = this.shadowRoot;
+      if (!root) return;
+      const cold = `${num(r.design_temperature)} °C`;
+      const known = r.rooms.filter((x) => x.needed_flow !== undefined);
+      if (this._flow === undefined && r.needed_flow !== null)
+        this._flow = Math.round(r.needed_flow);
+      const limit = known.find((x) => x.name === r.limiting_room);
+
+      const head = limit
+        ? `<p>On a ${cold} day, your house needs</p>
+          <div class="big">${num(r.needed_flow)} °C <small>water, ± ${num(
+            r.needed_flow_error,
+          )}</small></div>
+          <p>${esc(limit.name)} sets this.</p>
+          <p class="soft">From ${plural(
+            limit.fit_nights,
+            "night",
+          )}, the coldest at ${num(limit.coldest_night, 1)} °C${
+            limit.phase < r.phase ? ", all before the last change" : ""
+          }.</p>`
+        : `<p>${
+            r.knows_flow
+              ? "Collecting cold nights. The first result needs 10 of them."
+              : "Add your heating curve or a flow temperature sensor in the settings of House Fingerprint. Past nights count too, from the day the curve was set or the sensor was added."
+          }</p>`;
+
+      const rooms = known.length
+        ? `<label class="slide" for="flow"><span>Water on a ${cold} day</span>
+            <output for="flow">${num(this._flow)} °C</output></label>
+          <input id="flow" type="range" min="30" max="75" step="1" value="${
+            this._flow
+          }"><div class="rooms"></div>`
+        : `<div class="rooms"></div>`;
+
+      root.innerHTML = `<style>${STYLE}</style><ha-card>
+        ${this._config.title ? `<h2>${esc(this._config.title)}</h2>` : ""}
+        <section>${head}</section>
+        <section>${rooms}</section>
+        <section>${changesPart(r)}</section>
+        ${
+          this._config.show_house === false
+            ? ""
+            : `<section>${housePart(r)}</section>`
+        }
+      </ha-card>`;
+      this._drawRooms();
+      root.querySelector("#flow")?.addEventListener("input", (event) => {
+        this._flow = Number(event.target.value);
+        root.querySelector("output").textContent = `${num(this._flow)} °C`;
+        this._drawRooms();
+      });
+      root.querySelector("form")?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        this._save(event.target);
+      });
+    }
+
+    _drawRooms() {
+      const r = this._report;
+      const need = (x) => x.needed_flow ?? -1;
+      this.shadowRoot.querySelector(".rooms").innerHTML = [...r.rooms]
+        .sort((a, b) => need(b) - need(a))
+        .map((room) => roomRow(room, this._flow, r.design_temperature))
+        .join("");
+    }
+
+    async _save(form) {
+      const error = this.shadowRoot.querySelector(".error");
+      const text = form.elements.value.value.trim().replace(",", ".");
+      error.hidden = true;
+      try {
+        if (!/^\d+(\.\d+)?$/.test(text))
+          throw new Error("Type a number like 5123.4");
+        await this._hass.callService(
+          DOMAIN,
+          "add_meter_reading",
+          {
+            value: Number(text),
+          },
+          undefined,
+          false,
+        );
+        form.reset();
+        form.elements.value.blur();
+        this.shadowRoot.querySelector("button").blur();
+        await this._load();
+      } catch (problem) {
+        error.textContent = problem.message || String(problem);
+        error.hidden = false;
+      }
+    }
+  }
+
+  customElements.define("house-fingerprint-card", HouseFingerprintCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "house-fingerprint-card",
+    name: "House Fingerprint",
+    description: "The heat each room needs, and what a renovation changed.",
+    documentationURL: "https://github.com/windmark/house-fingerprint",
+  });
+})();

@@ -1,0 +1,91 @@
+name: Release
+
+# Releases what Validate has checked on main, never before.
+on:
+  workflow_run:
+    workflows:
+      - Validate
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  # To see whether Validate passed, for a run started by hand.
+  actions: read
+
+# One release at a time. Each run starts from the tip of main, so a queued run
+# sees the version the run before it committed.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Create GitHub release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # Skip when main moved on after the validated commit (Validate on the
+      # newer commit releases both), or when the integration has not changed
+      # since the last release.
+      # Run by hand, main is released only if Validate passed on it.
+      - name: Check for changes
+        id: check
+        env:
+          VALIDATED: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$VALIDATED" ] && [ "$(git rev-parse HEAD)" != "$VALIDATED" ]; then
+            echo "main has moved on from $VALIDATED; skipping."
+          elif [ -z "$VALIDATED" ] && [ "$(gh run list -w validate.yml -c "$(git rev-parse HEAD)" -s success -L 1 --json databaseId -q length)" != "1" ]; then
+            echo "Validate has not passed on $(git rev-parse HEAD); skipping."
+          elif LATEST=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null) &&
+            git diff --quiet "$LATEST" HEAD -- custom_components; then
+            echo "Nothing in custom_components changed since $LATEST; skipping."
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump version and changelog
+        id: release
+        if: steps.check.outputs.release == 'true'
+        run: node scripts/release.mjs
+
+      # Pushed with the workflow token, so this commit does not start another run.
+      - name: Commit and tag
+        if: steps.check.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md custom_components/house_fingerprint/manifest.json
+          git diff --cached --quiet || git commit -m "Release $TAG"
+          git tag "$TAG"
+          git push --atomic origin HEAD:main "$TAG"
+
+      - name: Package integration
+        if: steps.check.outputs.release == 'true'
+        working-directory: custom_components/house_fingerprint
+        run: zip -r "$RUNNER_TEMP/house_fingerprint.zip" . -x "__pycache__/*" "*/__pycache__/*"
+
+      - name: Create GitHub release
+        if: steps.check.outputs.release == 'true'
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: ${{ steps.release.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          files: ${{ runner.temp }}/house_fingerprint.zip
+          generate_release_notes: true

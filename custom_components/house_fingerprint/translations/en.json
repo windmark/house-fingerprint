@@ -1,0 +1,199 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up House Fingerprint",
+        "description": "Pick the sensors that you have. You can change everything later. After the setup, add your heating curve if you have no flow temperature sensor.",
+        "data": {
+          "outdoor_sensors": "Outdoor thermometers",
+          "rooms": "Room thermometers",
+          "design_temperature": "Coldest day to plan for",
+          "flow_sensor": "Flow temperature sensor",
+          "heat_meters": "Heat or gas meters",
+          "gas_factor": "Heat from 1 m³ of gas"
+        },
+        "data_description": {
+          "outdoor_sensors": "With more than one, the coldest counts in each hour.",
+          "rooms": "One for each room. The room gets the name of its area.",
+          "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg.",
+          "flow_sensor": "The temperature of the water that goes to the radiators.",
+          "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
+          "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "House",
+        "data": {
+          "outdoor_sensors": "Outdoor thermometers",
+          "design_temperature": "Coldest day to plan for",
+          "flow_sensor": "Flow temperature sensor",
+          "heat_meters": "Heat or gas meters",
+          "gas_factor": "Heat from 1 m³ of gas"
+        },
+        "data_description": {
+          "outdoor_sensors": "With more than one, the coldest counts in each hour.",
+          "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg.",
+          "flow_sensor": "The temperature of the water that goes to the radiators.",
+          "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
+          "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "room": {
+      "initiate_flow": { "user": "Add room", "reconfigure": "Change room" },
+      "entry_type": "Room",
+      "step": {
+        "user": {
+          "title": "Room",
+          "data": {
+            "name": "Name",
+            "temperature_sensor": "Thermometer",
+            "target_temperature": "Target temperature",
+            "demand_sensor": "Valve or heating demand"
+          },
+          "data_description": {
+            "target_temperature": "The temperature that the room must hold on the coldest day.",
+            "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator."
+          }
+        },
+        "reconfigure": {
+          "title": "Room",
+          "data": {
+            "name": "Name",
+            "temperature_sensor": "Thermometer",
+            "target_temperature": "Target temperature",
+            "demand_sensor": "Valve or heating demand"
+          },
+          "data_description": {
+            "target_temperature": "The temperature that the room must hold on the coldest day.",
+            "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator."
+          }
+        }
+      },
+      "abort": { "reconfigure_successful": "The room is saved." }
+    },
+    "curve": {
+      "initiate_flow": {
+        "user": "Add heating curve",
+        "reconfigure": "Change heating curve"
+      },
+      "entry_type": "Heating curve",
+      "step": {
+        "user": {
+          "title": "Heating curve",
+          "description": "The setting of your controller. Add a new one each time you change it.",
+          "data": {
+            "start": "Set on",
+            "design_flow": "Flow temperature on the coldest day",
+            "offset": "Parallel shift"
+          },
+          "data_description": {
+            "design_flow": "On a Buderus RC35 this is “Auslegung”.",
+            "offset": "How many K the whole flow curve is moved up. Mostly 0."
+          }
+        },
+        "reconfigure": {
+          "title": "Heating curve",
+          "data": {
+            "start": "Set on",
+            "design_flow": "Flow temperature on the coldest day",
+            "offset": "Parallel shift"
+          },
+          "data_description": {
+            "design_flow": "On a Buderus RC35 this is “Auslegung”.",
+            "offset": "How many K the whole flow curve is moved up. Mostly 0."
+          }
+        }
+      },
+      "abort": { "reconfigure_successful": "The heating curve is saved." }
+    },
+    "change": {
+      "initiate_flow": { "user": "Add change", "reconfigure": "Change this" },
+      "entry_type": "Change to the house",
+      "step": {
+        "user": {
+          "title": "Change to the house",
+          "description": "Work that changes how the house keeps its heat, for example new windows.",
+          "data": {
+            "name": "Name",
+            "start": "First day",
+            "end": "Last day",
+            "new_radiators": "Rooms with a new radiator"
+          },
+          "data_description": {
+            "start": "Nights during the work do not count."
+          }
+        },
+        "reconfigure": {
+          "title": "Change to the house",
+          "data": {
+            "name": "Name",
+            "start": "First day",
+            "end": "Last day",
+            "new_radiators": "Rooms with a new radiator"
+          },
+          "data_description": {
+            "start": "Nights during the work do not count."
+          }
+        }
+      },
+      "error": { "end_before_start": "The last day is before the first day." },
+      "abort": { "reconfigure_successful": "The change is saved." }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "needed_flow": { "name": "Needed flow temperature" },
+      "limiting_room": { "name": "Limiting room" },
+      "heat_loss": { "name": "Heat loss" },
+      "heat_load": { "name": "Heat load on the coldest day" },
+      "room_needed_flow": { "name": "Needed flow temperature" }
+    }
+  },
+  "exceptions": {
+    "not_loaded": { "message": "House Fingerprint is not set up." },
+    "future_reading": {
+      "message": "The time of the reading is in the future."
+    },
+    "reading_out_of_order": {
+      "message": "This reading does not fit. A later reading must be higher than an earlier one."
+    },
+    "no_such_reading": { "message": "There is no reading at this time." }
+  },
+  "services": {
+    "get_results": {
+      "name": "Get results",
+      "description": "Returns all results: each room, the house, and before and after each change."
+    },
+    "add_meter_reading": {
+      "name": "Add meter reading",
+      "description": "Saves what the gas meter shows.",
+      "fields": {
+        "value": {
+          "name": "Reading",
+          "description": "The number on the meter."
+        },
+        "time": {
+          "name": "Time",
+          "description": "When you read the meter. Leave it empty for now."
+        }
+      }
+    },
+    "remove_meter_reading": {
+      "name": "Remove meter reading",
+      "description": "Removes a reading that was saved by mistake.",
+      "fields": {
+        "time": {
+          "name": "Time",
+          "description": "The time of the reading, to the nearest hour."
+        }
+      }
+    }
+  }
+}

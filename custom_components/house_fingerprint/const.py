@@ -1,0 +1,30 @@
+"""Names shared by the modules."""
+
+DOMAIN = "house_fingerprint"
+
+SUBENTRY_ROOM = "room"
+SUBENTRY_CURVE = "curve"
+SUBENTRY_CHANGE = "change"
+
+CONF_OUTDOOR = "outdoor_sensors"
+CONF_FLOW = "flow_sensor"
+CONF_DESIGN = "design_temperature"
+CONF_METERS = "heat_meters"
+CONF_GAS_FACTOR = "gas_factor"
+CONF_ROOMS = "rooms"
+
+CONF_TEMPERATURE = "temperature_sensor"
+CONF_DEMAND = "demand_sensor"
+CONF_TARGET = "target_temperature"
+
+CONF_DESIGN_FLOW = "design_flow"
+CONF_OFFSET = "offset"
+
+CONF_START = "start"
+CONF_END = "end"
+CONF_NEW_RADIATORS = "new_radiators"
+
+DEFAULT_DESIGN = -14.0
+DEFAULT_TARGET = 20.0
+# 1 m³ of gas holds about 10.3 kWh. A condensing boiler delivers about 92 % of it.
+DEFAULT_GAS_FACTOR = 9.5

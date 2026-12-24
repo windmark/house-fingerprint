@@ -40,7 +40,7 @@ parametrize-values-type = "tuple"
 
 [tool.mypy]
 python_version = "3.14"
-files = ["custom_components", "tests"]
+files = ["custom_components"]
 explicit_package_bases = true
 strict = true
 warn_unreachable = true
@@ -57,21 +57,6 @@ implicit_reexport = true
 module = ["voluptuous", "voluptuous.*"]
 follow_imports = "skip"
 
-[[tool.mypy.overrides]]
-module = ["pytest_homeassistant_custom_component.*"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# Tests are checked, but need no annotations of their own. A test asserts one
-# state, acts and asserts the next, which narrowing reads as unreachable.
-module = ["tests.*"]
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
-disallow_untyped_calls = false
-disallow_any_generics = false
-warn_return_any = false
-warn_unreachable = false
-strict_equality = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

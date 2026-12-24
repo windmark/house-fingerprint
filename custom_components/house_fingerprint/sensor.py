@@ -1,0 +1,155 @@
+"""The results as sensors."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import UnitOfPower, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN, SUBENTRY_ROOM
+from .coordinator import FingerprintConfigEntry, FingerprintCoordinator, Report
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReportDescription(SensorEntityDescription):
+    value: Callable[[Report], float | str | None]
+    details: Callable[[Report], Mapping[str, Any]] = lambda _: {}
+
+
+HOUSE = (
+    ReportDescription(
+        key="needed_flow",
+        translation_key="needed_flow",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda r: r["needed_flow"],
+        details=lambda r: {
+            "error": _round(r.get("needed_flow_error")),
+            "limiting_room": r["limiting_room"],
+            "design_temperature": r["design_temperature"],
+        },
+    ),
+    ReportDescription(
+        key="limiting_room",
+        translation_key="limiting_room",
+        value=lambda r: r["limiting_room"],
+    ),
+    ReportDescription(
+        key="heat_loss",
+        translation_key="heat_loss",
+        native_unit_of_measurement="W/K",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda r: r["house"].get("heat_loss"),
+        details=lambda r: {
+            "error": _round(r["house"].get("heat_loss_error")),
+            "periods": r["house"]["periods"],
+        },
+    ),
+    ReportDescription(
+        key="heat_load",
+        translation_key="heat_load",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value=lambda r: r["house"].get("heat_load"),
+        details=lambda r: {"design_temperature": r["design_temperature"]},
+    ),
+)
+
+ROOM = ReportDescription(
+    key="room_needed_flow",
+    translation_key="room_needed_flow",
+    device_class=SensorDeviceClass.TEMPERATURE,
+    native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+    state_class=SensorStateClass.MEASUREMENT,
+    suggested_display_precision=0,
+    value=lambda r: r.get("needed_flow"),
+    details=lambda r: {
+        "error": _round(r.get("needed_flow_error")),
+        "nights": r["nights"],
+        "coldest_night": _round(r.get("coldest_night")),
+        "target_temperature": r["target"],
+    },
+)
+
+
+def _round(value: float | None) -> float | None:
+    return None if value is None else round(value, 1)
+
+
+async def async_setup_entry(
+    _hass: HomeAssistant,
+    entry: FingerprintConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data
+    async_add_entities(ReportSensor(coordinator, d) for d in HOUSE)
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type == SUBENTRY_ROOM:
+            async_add_entities(
+                [ReportSensor(coordinator, ROOM, subentry.subentry_id)],
+                config_subentry_id=subentry.subentry_id,
+            )
+
+
+class ReportSensor(CoordinatorEntity[FingerprintCoordinator], SensorEntity):
+    """One number of the report, of the house or of a room."""
+
+    entity_description: ReportDescription
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: FingerprintCoordinator,
+        description: ReportDescription,
+        room: str | None = None,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._room = room
+        entry_id = coordinator.config_entry.entry_id
+        self._attr_unique_id = f"{room or entry_id}_{description.key}"
+        if room:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, room)},
+                name=self._part["name"],
+                entry_type=DeviceEntryType.SERVICE,
+            )
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, entry_id)},
+                name="House Fingerprint",
+                entry_type=DeviceEntryType.SERVICE,
+            )
+
+    @property
+    def _part(self) -> Report:
+        report = self.coordinator.data
+        if self._room is None:
+            return report
+        room: Report = next(r for r in report["rooms"] if r["id"] == self._room)
+        return room
+
+    @property
+    def native_value(self) -> float | str | None:
+        return self.entity_description.value(self._part)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        return self.entity_description.details(self._part)
