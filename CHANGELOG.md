@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.7.0] - 2026-12-24
+
 ### Added
 
 - A weekly reminder for the gas meter. It is a notification on your phone, and you type the reading into the reply. Turn it on in the settings under "Weekly gas reading".
