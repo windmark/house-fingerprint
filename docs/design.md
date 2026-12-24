@@ -34,14 +34,16 @@ The method was selected with one winter of hourly data from a real house (1970, 
 On a calm night without sun, the heat from the radiator equals the heat that the room loses:
 
 ```
-K · (water − indoor)^1.3 = H · (indoor − outdoor)
+K · (water − indoor)^1.3 = H · (indoor − outdoor − free)
 ```
 
 `K` is the size of the radiator and `H` is the heat loss of the room. Neither is known, but their ratio is measured each night:
 
 ```
-ratio = (indoor − outdoor) / (water − indoor)^1.3
+ratio = (indoor − outdoor − free) / (water − indoor)^1.3
 ```
+
+`free` is the heat from people, devices and sun that the walls stored. It is set to 2 K. Regressions on the real house gave 0 to 5 K, different for each room, so one fixed value and a wider error are more honest than a fitted one.
 
 A high ratio is good: the radiator is large for what the room loses.
 
@@ -63,7 +65,7 @@ A high ratio is good: the radiator is large for what the room loses.
 
 **Needed flow temperature.** Solve the balance for the water at the target room temperature and the design outdoor temperature. The house needs the highest value of all rooms. That room is the limiting room.
 
-**Extrapolation.** The design temperature is mostly far below the coldest night on record. In the test data the ratio changes by up to 1.5 % per K outside. Thus the error of the needed flow temperature gets 1 % of the ratio for each K between the coldest night and the design temperature. The interface always shows the coldest night.
+**Extrapolation.** The design temperature is mostly far below the coldest night on record. In the test data the ratio changes by up to 1.5 % for each K outside. Thus the error of the needed flow temperature gets 1 % of the ratio for each K between the coldest night and the design temperature. The interface always shows the coldest night.
 
 ## Method: before and after
 
@@ -75,6 +77,8 @@ Rules for a fair comparison:
 - **Same source.** A curve and a flow sensor are never compared with each other. Connect a flow sensor before the work starts, not after.
 - **Short phases are bridged.** Two changes in the same spring leave too few nights between them. Then the result shows both changes together.
 - **No claim without proof.** A change is "clear" only if it is larger than the 95 % error of the difference.
+
+**Free heat and cooler water.** After a heat pump is installed, the water is cooler and the radiators give less. Then free heat has a larger share, and a house that did not change looks up to 10 % better. A simulation showed this. Correcting for 2 K of free heat removes a part. For the rest, the error gets 2 % plus a quarter of the difference in radiator output between the phases. With this, the true value was inside the error in 98 % of 216 simulated before/after pairs.
 
 The result is the change of the heat loss, `before / after − 1`. This is correct only if the radiator is the same. For a room that gets a new radiator, the result is the effect of both. The change stores which rooms get one, and the interface says so. The needed flow temperature is correct in both cases.
 
@@ -111,11 +115,12 @@ Results are never stored. They are always calculated again from the statistics, 
 ## Proof
 
 - `tests/test_core.py` simulates houses with known heat loss, free heat, noise and weather, and checks that the method finds the known values.
-- The method was run on the real house before release. Fitted on the mild nights, it predicted the room temperature of the cold nights to within 0.5 K in rooms with open valves.
+- The method was run on the real house before release. Fitted on the mild nights, it predicted the room temperature of the cold nights with a mean error of 0.2 to 0.7 K. It found the same flow temperature as a manual test of the heating curve.
 
 ## Known limits
 
-- Free heat from people and neighbour rooms is part of the ratio. It makes a room look a bit better in mild weather.
+- A fixed value for free heat is only roughly right for a room with much sun or many people.
+- Heat from neighbour rooms counts as heat from the radiator.
 - Wind is not used.
 - A valve that is closed by hand looks like a small radiator.
 - A calculated flow temperature is only as good as the curve that was entered.
