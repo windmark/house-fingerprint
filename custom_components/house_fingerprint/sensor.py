@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfPower, UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -74,23 +74,51 @@ HOUSE = (
         value=lambda r: r["house"].get("heat_load"),
         details=lambda r: {"design_temperature": r["design_temperature"]},
     ),
+    ReportDescription(
+        key="status",
+        translation_key="status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["ready", "collecting", "no_water", "no_data"],
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda r: r["status"],
+        details=lambda r: {
+            "detail": r["detail"],
+            "first_result": r["first_result"],
+            "nights": {x["name"]: x["nights"] for x in r["rooms"]},
+            "gas_readings": len(r["house"]["readings"]),
+            "silent_sensors": r["silent_sensors"],
+        },
+    ),
 )
 
-ROOM = ReportDescription(
-    key="room_needed_flow",
-    translation_key="room_needed_flow",
-    device_class=SensorDeviceClass.TEMPERATURE,
-    native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-    state_class=SensorStateClass.MEASUREMENT,
-    suggested_display_precision=0,
-    value=lambda r: r.get("needed_flow"),
-    details=lambda r: {
-        "error": _round(r.get("needed_flow_error")),
-        "nights": r.get("fit_nights", r["nights"]),
-        "outdated": r.get("outdated"),
-        "coldest_night": _round(r.get("coldest_night")),
-        "target_temperature": r["target"],
-    },
+ROOM = (
+    ReportDescription(
+        key="room_needed_flow",
+        translation_key="room_needed_flow",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda r: r.get("needed_flow"),
+        details=lambda r: {
+            "error": _round(r.get("needed_flow_error")),
+            "nights": r.get("fit_nights", r["nights"]),
+            "outdated": r.get("outdated"),
+            "coldest_night": _round(r.get("coldest_night")),
+            "target_temperature": r["target"],
+        },
+    ),
+    ReportDescription(
+        key="room_nights",
+        translation_key="room_nights",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda r: r["nights"],
+        details=lambda r: {
+            "nights_needed": r["nights_needed"],
+            **{f"skipped_{reason}": n for reason, n in r["skipped"].items()},
+        },
+    ),
 )
 
 
@@ -105,7 +133,8 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     sensors = [ReportSensor(coordinator, d) for d in HOUSE] + [
-        ReportSensor(coordinator, ROOM, subentry.subentry_id)
+        ReportSensor(coordinator, d, subentry.subentry_id)
+        for d in ROOM
         for subentry in entry.subentries.values()
         if subentry.subentry_type == SUBENTRY_ROOM
     ]

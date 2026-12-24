@@ -1,16 +1,38 @@
 {
   "entity": {
     "sensor": {
-      "needed_flow": { "default": "mdi:thermometer-water" },
-      "limiting_room": { "default": "mdi:floor-plan" },
-      "heat_loss": { "default": "mdi:home-thermometer-outline" },
-      "heat_load": { "default": "mdi:radiator" },
-      "room_needed_flow": { "default": "mdi:thermometer-water" }
+      "needed_flow": {
+        "default": "mdi:thermometer-water"
+      },
+      "limiting_room": {
+        "default": "mdi:floor-plan"
+      },
+      "heat_loss": {
+        "default": "mdi:home-thermometer-outline"
+      },
+      "heat_load": {
+        "default": "mdi:radiator"
+      },
+      "room_needed_flow": {
+        "default": "mdi:thermometer-water"
+      },
+      "status": {
+        "default": "mdi:progress-check"
+      },
+      "room_nights": {
+        "default": "mdi:weather-night"
+      }
     }
   },
   "services": {
-    "get_results": { "service": "mdi:fingerprint" },
-    "add_meter_reading": { "service": "mdi:meter-gas" },
-    "remove_meter_reading": { "service": "mdi:meter-gas-outline" }
+    "get_results": {
+      "service": "mdi:fingerprint"
+    },
+    "add_meter_reading": {
+      "service": "mdi:meter-gas"
+    },
+    "remove_meter_reading": {
+      "service": "mdi:meter-gas-outline"
+    }
   }
 }

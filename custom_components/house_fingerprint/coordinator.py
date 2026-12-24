@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -237,8 +237,8 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
 
         rooms = []
         for entry in self._subentries(SUBENTRY_ROOM):
-            nights = (
-                core.room_nights(
+            judged = (
+                core.judge_nights(
                     read(entry.data[CONF_TEMPERATURE], min(starts)),
                     outdoor,
                     flow,
@@ -249,18 +249,18 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                     tz,
                 )
                 if starts
-                else []
+                else {}
             )
             swapped = {
                 s.data[CONF_NAME]
                 for s in change_entries
                 if entry.subentry_id in s.data.get(CONF_CHANGED_ROOMS, [])
             }
-            rooms.append(_room(entry, nights, changes, swapped, phase, design))
+            rooms.append(_room(entry, judged, changes, swapped, phase, design))
 
         heat, silent_meters = self._heat_by_day(changes)
         house = self._house(heat, outdoor, readings, changes, phase, design)
-        return {
+        report = {
             "silent_sensors": silent + silent_meters,
             "design_temperature": design,
             "knows_flow": bool(starts),
@@ -273,6 +273,7 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
             **_limit(rooms),
             "house": house,
         }
+        return report | _status(report, today)
 
     def _house(
         self,
@@ -319,14 +320,24 @@ def _comparison(result: core.Comparison) -> Report:
 
 def _room(
     entry: ConfigSubentry,
-    nights: list[core.Night],
+    judged: dict[date, core.Night | core.Skip],
     changes: list[core.Change],
     swapped: set[str],
     phase: int,
     design: float,
 ) -> Report:
     target = float(entry.data[CONF_TARGET])
-    phases = core.by_phase(nights, changes)
+    phases = core.by_phase(
+        [n for n in judged.values() if isinstance(n, core.Night)], changes
+    )
+    # The night after the day a curve was set is the first one that can count.
+    skipped = Counter(
+        reason
+        for day, reason in judged.items()
+        if isinstance(reason, str)
+        and reason != "no_water"
+        and core.phase_of(day, day, changes) == phase
+    )
     report: Report = {
         "id": entry.subentry_id,
         "name": entry.data[CONF_NAME],
@@ -336,6 +347,7 @@ def _room(
             (len(g) for g in core.by_source(phases.get(phase, []))), default=0
         ),
         "nights_needed": core.MIN_NIGHTS,
+        "skipped": dict(skipped),
         "comparisons": [
             _comparison(c) | {"changed_room": not swapped.isdisjoint(c.changes)}
             for c in core.compare_room(phases, changes, target, design)
@@ -372,3 +384,30 @@ def _limit(rooms: list[Report]) -> Report:
         "limiting_room_id": worst["id"],
         "outdated": worst["outdated"],
     }
+
+
+def _status(report: Report, today: date) -> Report:
+    """What the integration is doing, in one word and in one sentence."""
+    rooms = report["rooms"]
+    ready = sum("needed_flow" in r for r in rooms)
+    best = max((r["nights"] for r in rooms), default=0)
+    needed = core.MIN_NIGHTS
+    if not report["knows_flow"]:
+        status = "no_water"
+        detail = "Add the heating curve or a flow temperature sensor."
+    elif report["silent_sensors"]:
+        status = "no_data"
+        detail = f"No data for 3 days from {', '.join(report['silent_sensors'])}."
+    elif not ready:
+        status = "collecting"
+        # Tonight ends tomorrow morning.
+        first = today + timedelta(days=max(1, needed - best))
+        detail = (
+            f"{best} of {needed} nights. "
+            f"The first result can come on {first.day} {first:%B}."
+        )
+        return {"status": status, "detail": detail, "first_result": first}
+    else:
+        status = "ready"
+        detail = f"Results for {ready} of {len(rooms)} rooms."
+    return {"status": status, "detail": detail, "first_result": None}
