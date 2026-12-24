@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - A status sensor that tells what the integration is doing, what is missing, and when the first result can come.
