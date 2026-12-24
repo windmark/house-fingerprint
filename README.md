@@ -73,7 +73,7 @@ After the work, the card compares nights with the same outdoor temperature. It s
 
 ### Whole house
 
-Type in the gas meter in the card, or use the action `house_fingerprint.add_meter_reading` for readings from the past. A heat meter or gas meter sensor in the settings gives a result sooner.
+Type in the gas meter in the card, with the date that you read it. You can add readings from the past, and tap a saved one to change it. A heat meter or gas meter sensor in the settings gives a result sooner.
 
 The heat loss in W/K is the best proof for windows and insulation, because radiators have no influence on it.
 
