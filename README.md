@@ -19,7 +19,7 @@ It answers three questions from data that you already record:
 
 - Home Assistant 2026.9 or newer.
 - A thermometer in each room, and one or more outside.
-- The flow temperature of the heating, from a sensor or from the heating curve that is set at your controller.
+- The flow temperature of the heating, from a sensor or from the heating curve that is set at your controller. A return temperature sensor makes the result better.
 - Radiators. Floor heating is slower and follows another formula, so its results are not reliable.
 
 Optional:
@@ -48,11 +48,14 @@ Open the valves of the rooms that you want to measure. A closed valve looks like
 
 ### Changes
 
-Select **Add change** for work such as new windows, insulation or a heat pump. Set the first and the last day. If a room gets a new radiator, select it there.
+Select **Add change** for work such as new windows, insulation or a heat pump. Set the first and the last day. If a room gets a new radiator or loses its thermostatic valve, select it there. For a heat pump, a new pump or a hydraulic balancing, switch on **New heat source, pump or water flow**.
 
 After the work, the card compares nights with the same outdoor temperature. It says "No clear change" if the difference is smaller than the error.
 
-Do you plan to add a flow temperature sensor? Add it **before** the work starts. A calculated and a measured flow temperature are never compared.
+**Do you plan a heat pump and new windows?** The heat pump changes the water flow, and that can look like better windows. To tell them apart:
+
+- Add sensors for the flow **and** the return now, before the work. If you cannot, read both at the boiler on a cold day and enter the difference with the heating curve.
+- Keep the same sensors after the work, or add new ones for the heat pump.
 
 ### Whole house
 
