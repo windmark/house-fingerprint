@@ -40,6 +40,7 @@ HOUSE = (
         details=lambda r: {
             "error": _round(r.get("needed_flow_error")),
             "limiting_room": r["limiting_room"],
+            "outdated": r.get("outdated"),
             "design_temperature": r["design_temperature"],
         },
     ),
@@ -58,6 +59,7 @@ HOUSE = (
         details=lambda r: {
             "error": _round(r["house"].get("heat_loss_error")),
             "periods": r["house"]["periods"],
+            "outdated": r["house"].get("outdated"),
         },
     ),
     ReportDescription(
@@ -82,7 +84,8 @@ ROOM = ReportDescription(
     value=lambda r: r.get("needed_flow"),
     details=lambda r: {
         "error": _round(r.get("needed_flow_error")),
-        "nights": r["nights"],
+        "nights": r.get("fit_nights", r["nights"]),
+        "outdated": r.get("outdated"),
         "coldest_night": _round(r.get("coldest_night")),
         "target_temperature": r["target"],
     },

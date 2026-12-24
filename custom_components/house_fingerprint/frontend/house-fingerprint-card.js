@@ -5,13 +5,13 @@
   "use strict";
   const DOMAIN = "house_fingerprint";
   const REFRESH_MS = 10 * 60e3;
+  const RETRY_MS = 5e3;
   // The same balance as core.py; tests/test_card.py holds the two together.
   const EXPONENT = 1.3;
-  const HALF_SPREAD = 2.5;
   const FREE_HEAT = 2;
 
-  const roomAt = (ratio, flow, outdoor) => {
-    const water = flow - HALF_SPREAD;
+  const roomAt = (ratio, flow, outdoor, halfSpread) => {
+    const water = flow - halfSpread;
     let low = Math.min(outdoor, water);
     let high = water;
     for (let i = 0; i < 40; i++) {
@@ -87,6 +87,9 @@
       border-radius: 8px; cursor: pointer;
       background: var(--primary-color, #03a9f4);
       color: var(--text-primary-color, #fff); }
+    .last { margin-top: 8px; }
+    button.link { height: auto; min-height: 32px; padding: 0 6px; background: none;
+      color: var(--primary-color, #03a9f4); }
     .error { color: var(--error-color, #db4437); margin-top: 8px; }
     :focus-visible { outline: 2px solid var(--primary-color, #03a9f4);
       outline-offset: 2px; }`;
@@ -104,7 +107,7 @@
           room.nights_needed
         } nights</span></div>`;
     }
-    const got = roomAt(room.ratio, flow, outdoor);
+    const got = roomAt(room.ratio, flow, outdoor, room.half_spread);
     const cold = got < room.target - 0.25;
     return `<div class="room ${cold ? "cold" : ""}">
       <span>${esc(room.name)}</span><b>${num(got, 1)} °C</b>
@@ -113,19 +116,21 @@
       <span class="soft">Needs ${num(room.needed_flow)} °C water for ${num(
         room.target,
         room.target % 1 ? 1 : 0,
-      )} °C</span></div>`;
+      )} °C${
+        room.outdated ? ", measured before the last change" : ""
+      }</span></div>`;
   };
 
   const effect = (c) => {
     if (c.heat_loss === null)
-      return `<span class="soft">Waiting for nights that can be compared</span>`;
+      return `<span class="soft">Waiting for similar weather</span>`;
     const flow =
       c.flow_before === null
         ? ""
         : `${num(c.flow_before)} → ${num(c.flow_after)} °C water`;
     // With another radiator, the balance no longer tells the heat loss alone.
-    if (c.new_radiator && c.clear)
-      return `<span>${flow}<br><span class="soft">With the new radiator</span></span>`;
+    if (c.changed_room)
+      return `<span>${flow}<br><span class="soft">Heat loss unknown: the radiator or valve changed</span></span>`;
     const words = c.clear
       ? `${num(Math.abs(c.heat_loss * 100))} % ${
           c.heat_loss < 0 ? "less" : "more"
@@ -163,10 +168,12 @@
           ? `Done. Now it needs ${
               r.rooms[0]?.nights_needed ?? 10
             } cold nights to compare.`
-          : `Planned. The nights before it are recorded: ${ready} of ${plural(
-              r.rooms.length,
-              "room",
-            )} ready.`;
+          : c.started
+            ? "The work goes on. Nights do not count until it is done."
+            : `Planned. The nights before it are recorded: ${ready} of ${plural(
+                r.rooms.length,
+                "room",
+              )} ready.`;
         return `<h3>${esc(c.name)}</h3><p class="soft">${state}</p>`;
       })
       .join("");
@@ -187,22 +194,24 @@
               : "Type in the gas meter about once a week. After 7 readings with mild and cold weeks, you see what the whole house loses."
           }</p>`
         : `<div class="facts"><div><b>${num(h.heat_loss)} W/K</b>
-            <span class="soft">heat loss, ± ${num(
-              h.heat_loss_error,
-            )}</span></div>
+            <span class="soft">heat loss${
+              h.outdated ? " before the last change" : ""
+            }, ± ${num(h.heat_loss_error)}</span></div>
             <div><b>${num(h.heat_load, 1)} kW</b><span class="soft">at ${num(
               r.design_temperature,
             )} °C, with hot water</span></div></div>`;
-    const last = h.last_reading
-      ? `Last: ${esc(h.last_reading.value)} on ${new Date(
-          h.last_reading.time * 1000,
-        ).toLocaleDateString()}`
-      : "No reading yet";
     if (h.has_meter) return `<h3>Whole house</h3>${facts}`;
+    const last = h.readings.at(-1);
+    const note = last
+      ? `<p class="soft last">Last: ${num(last.value, 1)} m³ on ${new Date(
+          last.time * 1000,
+        ).toLocaleDateString()} <button type="button" class="link">Remove</button></p>`
+      : "";
     return `<h3>Whole house</h3>${facts}
-      <form><label>Gas meter in m³ (${last})
+      <form><label>Gas meter in m³
         <input name="value" inputmode="decimal" autocomplete="off" required></label>
-        <button>Save</button></form><p class="error" role="alert" hidden></p>`;
+        <button>Save</button></form>${note}
+      <p class="error" role="alert" hidden></p>`;
   };
 
   class HouseFingerprintCard extends HTMLElement {
@@ -227,7 +236,9 @@
 
     setConfig(config) {
       this._config = config;
-      this._flow = config.flow === undefined ? undefined : Number(config.flow);
+      // Follows the result until a person moves the slider.
+      this._picked =
+        config.flow === undefined ? undefined : Number(config.flow);
       if (this._report) this._draw();
     }
 
@@ -238,13 +249,17 @@
     }
 
     connectedCallback() {
-      if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+      if (!this.shadowRoot) {
+        this.attachShadow({ mode: "open" });
+        this._message("Loading …");
+      }
       if (this._hass) this._load();
       this._timer = setInterval(() => this._load(), REFRESH_MS);
     }
 
     disconnectedCallback() {
       clearInterval(this._timer);
+      clearTimeout(this._retry);
     }
 
     getCardSize() {
@@ -262,9 +277,14 @@
         });
         this._report = answer.response;
         // A person who types a reading or moves the slider is not disturbed.
-        if (!this.shadowRoot.activeElement) this._draw();
+        const typing = this.shadowRoot.activeElement?.name === "value";
+        if (!typing && !this._sliding) this._draw();
       } catch (error) {
-        if (!this._report) this._message(error.message || "No answer");
+        if (this._report) return;
+        this._message(error.message || "No answer");
+        // For example while Home Assistant starts
+        clearTimeout(this._retry);
+        this._retry = setTimeout(() => this._load(), RETRY_MS);
       }
     }
 
@@ -279,9 +299,9 @@
       if (!root) return;
       const cold = `${num(r.design_temperature)} °C`;
       const known = r.rooms.filter((x) => x.needed_flow !== undefined);
-      if (this._flow === undefined && r.needed_flow !== null)
-        this._flow = Math.round(r.needed_flow);
-      const limit = known.find((x) => x.name === r.limiting_room);
+      this._flow = this._picked ?? Math.round(r.needed_flow ?? 0);
+      const limit = known.find((x) => x.id === r.limiting_room_id);
+      const onSlider = root.activeElement?.id === "flow";
 
       const head = limit
         ? `<p>On a ${cold} day, your house needs</p>
@@ -293,7 +313,7 @@
             limit.fit_nights,
             "night",
           )}, the coldest at ${num(limit.coldest_night, 1)} °C${
-            limit.phase < r.phase ? ", all before the last change" : ""
+            limit.outdated ? ", all before the last change" : ""
           }.</p>`
         : `<p>${
             r.knows_flow
@@ -304,9 +324,10 @@
       const rooms = known.length
         ? `<label class="slide" for="flow"><span>Water on a ${cold} day</span>
             <output for="flow">${num(this._flow)} °C</output></label>
-          <input id="flow" type="range" min="30" max="75" step="1" value="${
-            this._flow
-          }"><div class="rooms"></div>`
+          <input id="flow" type="range" min="${Math.min(30, this._flow)}"
+            max="${Math.max(75, this._flow)}" step="1" value="${
+              this._flow
+            }"><div class="rooms"></div>`
         : `<div class="rooms"></div>`;
 
       root.innerHTML = `<style>${STYLE}</style><ha-card>
@@ -321,10 +342,20 @@
         }
       </ha-card>`;
       this._drawRooms();
-      root.querySelector("#flow")?.addEventListener("input", (event) => {
-        this._flow = Number(event.target.value);
+      const slider = root.querySelector("#flow");
+      slider?.addEventListener("input", () => {
+        this._sliding = true;
+        this._flow = this._picked = Number(slider.value);
         root.querySelector("output").textContent = `${num(this._flow)} °C`;
         this._drawRooms();
+      });
+      slider?.addEventListener("change", () => (this._sliding = false));
+      if (onSlider) slider?.focus();
+      root.querySelector(".link")?.addEventListener("click", () => {
+        const { time } = r.house.readings.at(-1);
+        this._act("remove_meter_reading", {
+          time: new Date(time * 1000).toISOString(),
+        });
       });
       root.querySelector("form")?.addEventListener("submit", (event) => {
         event.preventDefault();
@@ -342,29 +373,32 @@
     }
 
     async _save(form) {
-      const error = this.shadowRoot.querySelector(".error");
-      const text = form.elements.value.value.trim().replace(",", ".");
-      error.hidden = true;
-      try {
-        if (!/^\d+(\.\d+)?$/.test(text))
-          throw new Error("Type a number like 5123.4");
-        await this._hass.callService(
-          DOMAIN,
-          "add_meter_reading",
-          {
-            value: Number(text),
-          },
-          undefined,
-          false,
-        );
-        form.reset();
-        form.elements.value.blur();
-        this.shadowRoot.querySelector("button").blur();
-        await this._load();
-      } catch (problem) {
-        error.textContent = problem.message || String(problem);
-        error.hidden = false;
+      const input = form.elements.value;
+      const text = input.value.trim().replace(",", ".");
+      if (!/^\d+(\.\d+)?$/.test(text))
+        return this._fail("Type a number like 5123.4");
+      if (await this._act("add_meter_reading", { value: Number(text) })) {
+        input.blur();
+        this._draw();
       }
+    }
+
+    async _act(action, data) {
+      this.shadowRoot.querySelector(".error").hidden = true;
+      try {
+        await this._hass.callService(DOMAIN, action, data, undefined, false);
+      } catch (error) {
+        this._fail(error.message || String(error));
+        return false;
+      }
+      await this._load();
+      return true;
+    }
+
+    _fail(text) {
+      const error = this.shadowRoot.querySelector(".error");
+      error.textContent = text;
+      error.hidden = false;
     }
   }
 

@@ -32,6 +32,7 @@ All paths are in `custom_components/house_fingerprint/`, except the tests.
 | `services.py`                        | Actions: results and meter readings                            |
 | `frontend/house-fingerprint-card.js` | The card. No build step                                        |
 | `translations/en.json`               | All texts of the integration                                   |
+| `tests/test_changes.py`              | What is claimed after a change, and what is not                |
 | `tests/simulation.py`                | A simulated house with a known heat loss                       |
 
 ## Rules

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added
+
+- A return temperature sensor, and the spread of the heating curve. Both help to tell a heat pump apart from better windows.
+- A change can be marked as new heating. The comparison then has a larger error, and no longer shows an unchanged house as better.
+- A repair issue for sensors that give no data.
+- The last gas reading can be removed in the card.
+
+### Changed
+
+- For a room with a new radiator or without its old valve, the heat loss is not compared.
+- The house needs what its worst room needs, also if that room has no new nights yet.
+- The errors are larger with few nights or readings.
+
+### Fixed
+
+- A gap in a meter, or a second meter that was added later, changed the heat loss.
+- A short time between two changes could hide the result for good.
+- The card did not update after the slider was used.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

@@ -26,7 +26,11 @@ console.log(JSON.stringify(cases.map((c) => Card.roomAt(...c))));
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
 def test_room_temperature_matches_the_core():
     cases = [
-        (r, f, o) for r in (0.2, 0.31, 0.5) for f in (30, 50, 70) for o in (-14, 5)
+        (ratio, flow, outdoor, half)
+        for ratio in (0.2, 0.31, 0.5)
+        for flow in (30, 50, 70)
+        for outdoor in (-14, 5)
+        for half in (0.5, 2.5, 5)
     ]
     out = subprocess.run(
         ["node", "-e", RUN, str(CARD), json.dumps(cases)],

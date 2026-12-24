@@ -50,8 +50,11 @@ A high ratio is good: the radiator is large for what the room loses.
 **Input for one night.** Hourly means from 00:00 to 06:00, from long-term statistics, which Home Assistant keeps forever.
 
 - `indoor`: mean of the room thermometer.
-- `outdoor`: mean of the coldest outdoor thermometer in each hour, because the sun warms a sensor and never cools it.
-- `water`: median flow temperature minus 2.5 K (half of a usual 5 K spread). The flow temperature comes from a sensor. If there is no sensor, it is calculated from the heating curve that is set at the controller.
+- `outdoor`: mean of the coldest outdoor thermometer in each hour, because the sun warms a sensor and never cools it. An hour counts only if all of them have data. Otherwise, a sensor that is added or removed looks like another climate.
+- `water`: the mean of flow and return. There are three sources, the best one first:
+  - `both`: flow and return sensors,
+  - `flow`: a flow sensor minus half of a usual 5 K spread,
+  - `curve`: the heating curve and the spread that were read at the controller.
 
 **A night counts only if:**
 
@@ -61,11 +64,13 @@ A high ratio is good: the radiator is large for what the room loses.
 - the water is at least 6 K warmer than the room, so that the heating is on,
 - the valve demand is at least 80 %, if the room has a demand sensor. A closed valve would look like a small radiator.
 
-**Result.** The median ratio of the nights. The error is the standard error of the median, made larger because one night is similar to the next. At least 10 nights are necessary.
+**Result.** The median ratio of the nights that have the same source. The error is the 95 % error of the median. One night is similar to the next (a correlation of at least 0.3 is assumed), so 60 nights are worth about 30 or less. For few nights, Student's t makes the error larger. At least 10 nights are necessary.
 
-**Needed flow temperature.** Solve the balance for the water at the target room temperature and the design outdoor temperature. The house needs the highest value of all rooms. That room is the limiting room.
+**Needed flow temperature.** Solve the balance for the water at the target room temperature and the design outdoor temperature. The house needs the highest value of all rooms. That room is the limiting room. A room that has no new nights after a change still counts with its old value: water that is too cold for one room is worse than an answer that is too careful.
 
 **Extrapolation.** The design temperature is mostly far below the coldest night on record. In the test data the ratio changes by up to 1.5 % for each K outside. Thus the error of the needed flow temperature gets 1 % of the ratio for each K between the coldest night and the design temperature. The interface always shows the coldest night.
+
+**Water error.** The mean water temperature can be wrong by 0.5 K (`both`), 2 K (`flow`, the spread is unknown) or 2.5 K (`curve`, the entry and the model of the curve). This is part of the error of the needed flow temperature.
 
 ## Method: before and after
 
@@ -74,13 +79,13 @@ A change has a name, a first day and a last day. Nights during the work do not c
 Rules for a fair comparison:
 
 - **Same weather.** Only nights in the outdoor range that both phases share are compared. Without this rule, a mild "before" and a cold "after" give a false change of up to 10 %.
-- **Same source.** A curve and a flow sensor are never compared with each other. Connect a flow sensor before the work starts, not after.
-- **Short phases are bridged.** Two changes in the same spring leave too few nights between them. Then the result shows both changes together.
+- **New heating or another source.** With the same source and the same heating, the water error is the same before and after, and cancels. A heat pump changes the water flow and the spread, and it has its own curve. Then the water errors of both sides are added to the error. The same applies if a curve is compared with a sensor. A change stores if the heating is new.
+- **Short phases are bridged.** Two changes in the same spring leave few and mild nights between them. If a phase cannot be compared with the one before it, it is compared with an earlier one, and the result shows all changes between them together.
 - **No claim without proof.** A change is "clear" only if it is larger than the 95 % error of the difference.
 
-**Free heat and cooler water.** After a heat pump is installed, the water is cooler and the radiators give less. Then free heat has a larger share, and a house that did not change looks up to 10 % better. A simulation showed this. Correcting for 2 K of free heat removes a part. For the rest, the error gets 2 % plus a quarter of the difference in radiator output between the phases. With this, the true value was inside the error in 98 % of 216 simulated before/after pairs.
+**Free heat and cooler water.** After a heat pump is installed, the water is cooler and the radiators give less. Then free heat has a larger share, and a house that did not change looks up to 10 % better. A simulation showed this. Correcting for 2 K of free heat removes a part. For the rest, the error gets 2 % plus a quarter of the difference in radiator output between the phases. With this, the true value was inside the error in 98 % of 216 simulated before/after pairs. These pairs cover free heat and cooler water only. `tests/test_changes.py` covers a new spread, wrong curves and a change of the source.
 
-The result is the change of the heat loss, `before / after − 1`. This is correct only if the radiator is the same. For a room that gets a new radiator, the result is the effect of both. The change stores which rooms get one, and the interface says so. The needed flow temperature is correct in both cases.
+The result is the change of the heat loss, `before / after − 1`. This is correct only if the radiator and its valve are the same. A thermostatic valve throttles, so its removal looks like a larger radiator. A change stores which rooms get a new radiator or lose their valve. For them, only the needed flow temperature is compared.
 
 ## Method: house
 
@@ -91,9 +96,9 @@ With a heat meter, a gas meter or manual gas readings, a line through heat power
 
 Radiators have no influence on this. It is the best proof for windows and insulation.
 
-A meter sensor gives one point per day. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count. A fit needs 10 days or 6 reading periods, and 5 K between the coldest and the mildest.
+A meter sensor gives one point per day. A day counts only if the meter also has data on the day before and after it, because Home Assistant puts all the heat of a gap on one day. If there is more than one meter, all meters that the phase has must be there. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count. A fit needs 10 days or 6 reading periods, and 5 K between the coldest and the mildest.
 
-Gas in m³ is multiplied by the heat that the boiler delivers per m³ (default 9.5 kWh). An error in this factor scales the W/K, but not a before/after change with the same boiler. After a change from gas to a heat pump, the heat meter of the heat pump must be a heat output meter, not an electricity meter.
+Gas in m³ is multiplied by the heat that the boiler delivers per m³ (default 9.5 kWh). An error in this factor scales the W/K, but not a before/after change with the same boiler. If the heat source changes, 15 % is added to the error, because the real value is between about 8.3 and 11 kWh. After a change from gas to a heat pump, the heat meter of the heat pump must be a heat output meter, not an electricity meter.
 
 ## Architecture
 
@@ -110,7 +115,7 @@ manual readings ─────┘                                      └─> 
 - `services.py`: `get_results`, `add_meter_reading`, `remove_meter_reading`.
 - `frontend/house-fingerprint-card.js`: one card, no build step.
 
-Results are never stored. They are always calculated again from the statistics, so a better method also improves old results. Only the manual readings are stored.
+Results are never stored. They are always calculated again from the statistics, so a better method also improves old results. Only the manual readings are stored. A repair issue names sensors that gave no statistics for 3 days, for example after a rename.
 
 ## Proof
 
@@ -120,7 +125,8 @@ Results are never stored. They are always calculated again from the statistics, 
 ## Known limits
 
 - A fixed value for free heat is only roughly right for a room with much sun or many people.
+- A heating curve that is lower at night must be entered with its night value.
+- A valve without a demand sensor that throttles in all nights looks like a small radiator.
 - Heat from neighbour rooms counts as heat from the radiator.
 - Wind is not used.
-- A valve that is closed by hand looks like a small radiator.
 - A calculated flow temperature is only as good as the curve that was entered.

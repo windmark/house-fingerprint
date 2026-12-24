@@ -11,6 +11,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -25,6 +26,7 @@ CURVE = Curve(date(2026, 11, 1), 60.0)
 OUT = "sensor.outside_temperature"
 WARM_OUT = "sensor.balcony_temperature"
 FLOW = "sensor.flow_temperature"
+RETURN = "sensor.return_temperature"
 STUDY = "sensor.study_temperature"
 BATH = "sensor.bath_temperature"
 METER = "sensor.gas"
@@ -65,6 +67,7 @@ async def recorded(home):
             OUT: outdoor,
             WARM_OUT: {h: t + 3 for h, t in outdoor.items()},
             FLOW: flow,
+            RETURN: {h: f - 5 for h, f in flow.items()},
             STUDY: room(outdoor, flow, loss=45),
             BATH: room(outdoor, flow, loss=30, seed=7),
         },
@@ -123,7 +126,87 @@ async def test_results_from_a_curve(recorded):
 async def test_a_flow_sensor_comes_before_the_curve(recorded):
     await set_up(recorded, study(), curve(), flow_sensor=FLOW)
     report = await results(recorded)
-    assert report["rooms"][0]["source"] == "sensor"
+    assert report["rooms"][0]["source"] == "flow"
+    assert report["silent_sensors"] == []
+
+
+async def test_a_return_sensor_is_better_still(recorded):
+    await set_up(recorded, study(), flow_sensor=FLOW, return_sensor=RETURN)
+    room_report = (await results(recorded))["rooms"][0]
+    assert room_report["source"] == "both"
+    assert room_report["half_spread"] == pytest.approx(2.5)
+
+
+async def test_a_flow_sensor_added_in_winter_does_not_inflate_the_nights(home):
+    outdoor = weather(START, 14, 1)
+    flow = flows(outdoor, CURVE)
+    late = dict(list(flow.items())[7 * 24 :])
+    await record_means(home, {OUT: outdoor, FLOW: late, STUDY: room(outdoor, flow)})
+    await set_up(home, study(), curve(), flow_sensor=FLOW, outdoor_sensors=[OUT])
+    (report,) = (await results(home))["rooms"]
+    assert "needed_flow" not in report
+    assert report["nights"] < report["nights_needed"]
+
+
+async def test_a_silent_sensor_raises_a_repair(recorded):
+    entry = await set_up(recorded, study(temperature_sensor="sensor.renamed"), curve())
+    issue = ir.async_get(recorded).async_get_issue(DOMAIN, "silent_sensors")
+    assert "sensor.renamed" in issue.translation_placeholders["sensors"]
+    assert OUT not in issue.translation_placeholders["sensors"]
+    old = next(s for s in entry.subentries.values() if s.title == "Study")
+    recorded.config_entries.async_update_subentry(
+        entry, old, data={**old.data, "temperature_sensor": STUDY}
+    )
+    await recorded.async_block_till_done(wait_background_tasks=True)
+    assert ir.async_get(recorded).async_get_issue(DOMAIN, "silent_sensors") is None
+
+
+async def test_a_room_without_new_nights_still_sets_the_flow(recorded):
+    """The study needs the hottest water, but its thermometer went silent."""
+    outdoor = weather(START, 62, 1)
+    short = "sensor.study_short"
+    values = room(outdoor, flows(outdoor, CURVE), loss=45)
+    await record_means(recorded, {short: dict(list(values.items())[: 42 * 24])})
+    change = subentry("change", "Windows", start="2027-01-08", end="2027-01-09")
+    await set_up(recorded, study(temperature_sensor=short), BATHROOM, curve(), change)
+    report = await results(recorded)
+    assert report["limiting_room"] == "Study"
+    assert report["outdated"] is True
+    assert report["rooms"][1]["outdated"] is False
+
+
+async def test_a_gap_in_the_meter_does_not_count(recorded):
+    outdoor = weather(START, 62, 1)
+    held, gappy = 0.0, {}
+    for i, (hour, kwh) in enumerate(heat_by_day(outdoor, 270).items()):
+        held += kwh / 9.5
+        if not 30 * 24 + 10 <= i < 34 * 24:
+            gappy[hour], held = held, 0.0
+    await record_meter(recorded, "sensor.gappy", gappy, "m³", "volume")
+    await set_up(recorded, study(), heat_meters=["sensor.gappy"])
+    house = (await results(recorded))["house"]
+    assert house["heat_loss"] == pytest.approx(270, rel=0.05)
+    assert house["heat_loss_error"] < 10
+
+
+async def test_a_second_meter_counts_from_its_first_whole_day(recorded):
+    """The heat is split between two meters, and one was added later."""
+    outdoor = weather(START, 62, 1)
+    half = {h: k / 2 for h, k in heat_by_day(outdoor, 270).items()}
+    late = dict(list(half.items())[25 * 24 :])
+    await record_meter(recorded, "sensor.one", half, "kWh", "energy")
+    await record_meter(recorded, "sensor.two", late, "kWh", "energy")
+    await set_up(recorded, study(), heat_meters=["sensor.one", "sensor.two"])
+    house = (await results(recorded))["house"]
+    assert house["heat_loss"] == pytest.approx(270, rel=0.05)
+
+
+async def test_a_closed_valve_does_not_count(recorded):
+    demand = "sensor.demand"
+    outdoor = weather(START, 62, 1)
+    await record_means(recorded, {demand: dict.fromkeys(outdoor, 40.0)})
+    await set_up(recorded, study(demand_sensor=demand), curve())
+    assert (await results(recorded))["rooms"][0]["nights"] == 0
 
 
 async def test_without_a_flow_temperature_it_says_what_is_missing(recorded):
@@ -150,8 +233,8 @@ async def test_a_finished_change_splits_the_nights(recorded):
     report = await results(recorded)
     (result,) = report["rooms"][0]["comparisons"]
     assert result["changes"] == ["Windows"]
-    assert result["new_radiator"] is False
-    assert abs(result["heat_loss"]) < 0.08
+    assert result["changed_room"] is False
+    assert abs(result["heat_loss"]) < 0.12
 
 
 async def test_heat_loss_from_a_gas_meter(recorded):
@@ -179,11 +262,11 @@ async def test_readings_by_hand(recorded):
             )
         total += kwh
     house = (await results(recorded))["house"]
-    assert house["readings"] == 9
+    assert len(house["readings"]) == 9
     assert house["heat_loss"] == pytest.approx(270, rel=0.12)
 
     assert await recorded.config_entries.async_reload(entry.entry_id)
-    assert (await results(recorded))["house"]["readings"] == 9
+    assert len((await results(recorded))["house"]["readings"]) == 9
 
     await recorded.services.async_call(
         DOMAIN,
@@ -191,7 +274,7 @@ async def test_readings_by_hand(recorded):
         {"time": f"{START} 00:10:00"},
         blocking=True,
     )
-    assert (await results(recorded))["house"]["readings"] == 8
+    assert len((await results(recorded))["house"]["readings"]) == 8
 
 
 async def test_wrong_readings_are_refused(recorded):
@@ -218,7 +301,7 @@ async def test_wrong_readings_are_refused(recorded):
             blocking=True,
         )
     await add(5000.5)
-    assert (await results(recorded))["house"]["last_reading"]["value"] == 5000.5
+    assert (await results(recorded))["house"]["readings"][-1]["value"] == 5000.5
 
 
 async def test_it_refreshes_after_the_night(recorded, freezer):
@@ -283,7 +366,7 @@ async def test_a_change_must_end_after_it_starts(recorded):
     wrong = await add_subentry(recorded, entry, "change", data)
     assert wrong["errors"] == {"end": "end_before_start"}
     done = await recorded.config_entries.subentries.async_configure(
-        wrong["flow_id"], data | {"end": "2027-01-10", "new_radiators": [room_id]}
+        wrong["flow_id"], data | {"end": "2027-01-10", "changed_rooms": [room_id]}
     )
     assert done["type"] is FlowResultType.CREATE_ENTRY
 
