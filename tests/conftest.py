@@ -6,13 +6,18 @@ import logging
 from datetime import date, datetime
 
 import pytest
-from homeassistant.components.recorder.models import StatisticData, StatisticMeanType
+from homeassistant.components.recorder.db_schema import Statistics
+from homeassistant.components.recorder.models import (
+    StatisticMeanType,
+    StatisticMetaData,
+)
 from homeassistant.components.recorder.statistics import async_import_statistics
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
+from homeassistant.helpers.recorder import get_instance, session_scope
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
+from sqlalchemy import insert
 
 from tests.simulation import TZ
 
@@ -36,9 +41,29 @@ async def home(
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
+async def record(
+    hass: HomeAssistant, metadata: StatisticMetaData, rows: list[dict[str, float]]
+):
+    """Insert all rows at once. Home Assistant's import looks up and inserts each
+    row on its own, which takes seconds for a winter of hours."""
+    async_import_statistics(hass, metadata, [])
+    await async_wait_recording_done(hass)
+    recorder = get_instance(hass)
+
+    def insert_rows():
+        with session_scope(hass=hass) as session:
+            statistic_id = metadata["statistic_id"]
+            metadata_id, _ = recorder.statistics_meta_manager.get(session, statistic_id)
+            session.execute(
+                insert(Statistics), [{"metadata_id": metadata_id, **r} for r in rows]
+            )
+
+    await recorder.async_add_executor_job(insert_rows)
+
+
 async def record_means(hass: HomeAssistant, series: dict[str, dict[int, float]]):
     for entity_id, values in series.items():
-        async_import_statistics(
+        await record(
             hass,
             {
                 "mean_type": StatisticMeanType.ARITHMETIC,
@@ -50,12 +75,11 @@ async def record_means(hass: HomeAssistant, series: dict[str, dict[int, float]])
                 "unit_of_measurement": "°C",
             },
             [
-                StatisticData(start=dt_util.utc_from_timestamp(h), mean=v)
+                {"start_ts": h, "mean": v}
                 for h, v in values.items()
                 if h < NOW.timestamp()
             ],
         )
-    await async_wait_recording_done(hass)
 
 
 async def record_meter(
@@ -69,12 +93,8 @@ async def record_meter(
     for hour, amount in hourly.items():
         total += amount
         if hour < NOW.timestamp():
-            rows.append(
-                StatisticData(
-                    start=dt_util.utc_from_timestamp(hour), state=total, sum=total
-                )
-            )
-    async_import_statistics(
+            rows.append({"start_ts": hour, "state": total, "sum": total})
+    await record(
         hass,
         {
             "mean_type": StatisticMeanType.NONE,
@@ -87,4 +107,3 @@ async def record_meter(
         },
         rows,
     )
-    await async_wait_recording_done(hass)
