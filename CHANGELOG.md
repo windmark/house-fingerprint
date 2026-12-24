@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- The setup finds the best thermometer of each area, the outdoor thermometers and the heating demand by itself. It asks for the heating curve right away.
+- The target of a room starts at the temperature that the room usually has in winter.
+- Adding a room takes only its thermometer.
+- All sensors are on one device, so Home Assistant no longer asks for an area for every room. The sensors of the rooms have new names.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
