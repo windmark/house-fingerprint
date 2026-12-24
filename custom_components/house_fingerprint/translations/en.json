@@ -8,12 +8,14 @@
           "rooms": "Rooms",
           "more_rooms": "More thermometers, if a room is missing",
           "outdoor_sensors": "Outdoor thermometers",
-          "design_temperature": "Coldest day to plan for"
+          "design_temperature": "Coldest day to plan for",
+          "target_temperature": "Temperature you want in your rooms"
         },
         "data_description": {
           "more_rooms": "For thermometers that have no area in Home Assistant.",
           "outdoor_sensors": "With more than one, the coldest counts in each hour. Only hours that all of them have count, so do not add one after a renovation.",
-          "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg."
+          "design_temperature": "The design outdoor temperature of your heating, for example −14 °C in Augsburg.",
+          "target_temperature": "For all rooms that have no temperature of their own. You can give each room its own in its settings."
         }
       },
       "water": {
@@ -68,7 +70,9 @@
           "flow_sensor": "Flow temperature sensors",
           "heat_meters": "Heat or gas meters",
           "gas_factor": "Heat from 1 m³ of gas",
-          "return_sensor": "Return temperature sensors"
+          "return_sensor": "Return temperature sensors",
+          "target_temperature": "Temperature you want in your rooms",
+          "goal_flow": "Flow temperature you aim for"
         },
         "data_description": {
           "outdoor_sensors": "With more than one, the coldest counts in each hour. Only hours that all of them have count, so do not add one after a renovation.",
@@ -76,7 +80,9 @@
           "flow_sensor": "The temperature of the water that goes to the radiators. If a new sensor takes the place of an old one, for example with a heat pump, add it after the old one and keep both. The old one holds the time before.",
           "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
           "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler.",
-          "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows. Keep old sensors here too."
+          "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows. Keep old sensors here too.",
+          "target_temperature": "For all rooms that have no temperature of their own. You can give each room its own in its settings.",
+          "goal_flow": "Optional, on the coldest day. For example what your heat pump is planned for. The slider starts here, and the advice for the heating curve never goes lower."
         },
         "sections": {
           "reminder": {
@@ -110,7 +116,7 @@
       "step": {
         "user": {
           "title": "Add room",
-          "description": "The name, the target temperature and the valve are filled in for you. You can change them after this.",
+          "description": "The name, the valve and, for a warm room like a bathroom, the temperature are filled in for you. You can change them after this.",
           "data": {
             "temperature_sensor": "Thermometer"
           }
@@ -120,13 +126,15 @@
           "data": {
             "name": "Name",
             "temperature_sensor": "Thermometer",
-            "target_temperature": "Target temperature",
-            "demand_sensor": "Valve or heating demand"
+            "target_temperature": "Temperature you want here",
+            "demand_sensor": "Valve or heating demand",
+            "counts": "Counts for the house"
           },
           "data_description": {
-            "target_temperature": "The temperature that the room must hold on the coldest day. It starts at the temperature that the room usually has, but not below 20 °C.",
+            "target_temperature": "Optional. The temperature that this room must hold on the coldest day. Leave it empty to use the one of the house.",
             "demand_sensor": "Optional, in %. Nights with less than 80 % do not count, because a closed valve looks like a small radiator.",
-            "temperature_sensor": "If a new thermometer takes the place of an old one, add it after the old one and keep both. Put it in the same place."
+            "temperature_sensor": "If a new thermometer takes the place of an old one, add it after the old one and keep both. Put it in the same place.",
+            "counts": "Switch this off for a room with floor heating, or one that you keep cool on purpose. It is still measured, but does not set the flow temperature of the house."
           }
         }
       },
@@ -335,6 +343,10 @@
     "silent_sensors": {
       "title": "House Fingerprint gets no data from a sensor",
       "description": "These sensors have no statistics from the last 3 days:\n\n{sensors}\n\nThe battery can be empty, or the sensor was renamed or removed. Nights without them do not count. If a sensor was replaced, open the settings of House Fingerprint and add the new one after the old one."
+    },
+    "missing_phone": {
+      "title": "House Fingerprint cannot reach a phone",
+      "description": "The weekly gas reminder is set up for: {phones}.\n\nHome Assistant no longer knows this phone. It can be a new phone, or one that was renamed. Open the settings of House Fingerprint and select your phone again under Weekly gas reading."
     }
   }
 }

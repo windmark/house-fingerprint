@@ -22,6 +22,7 @@ from homeassistant.helpers import selector as sel
 
 from .const import (
     CONF_CHANGED_ROOMS,
+    CONF_COUNTS,
     CONF_DAY,
     CONF_DEMAND,
     CONF_DESIGN,
@@ -29,6 +30,7 @@ from .const import (
     CONF_END,
     CONF_FLOW,
     CONF_GAS_FACTOR,
+    CONF_GOAL,
     CONF_METERS,
     CONF_MORE_ROOMS,
     CONF_NEW_HEATING,
@@ -92,7 +94,9 @@ def _number(low: float, high: float, step: float, unit: str) -> vol.All:
 
 HOUSE = {
     vol.Required(CONF_OUTDOOR): _sensors("temperature", multiple=True),
+    vol.Required(CONF_TARGET, default=DEFAULT_TARGET): _number(10, 28, 0.5, "°C"),
     vol.Required(CONF_DESIGN, default=DEFAULT_DESIGN): _number(-40, 10, 0.1, "°C"),
+    vol.Optional(CONF_GOAL): _number(25, 75, 1, "°C"),
     vol.Optional(CONF_FLOW): _sensors("temperature", multiple=True),
     vol.Optional(CONF_RETURN): _sensors("temperature", multiple=True),
     vol.Optional(CONF_METERS): _sensors("energy", "gas", multiple=True),
@@ -135,6 +139,7 @@ def _setup_schema(found: list[Thermometer]) -> vol.Schema:
         )
     fields[vol.Optional(CONF_MORE_ROOMS)] = _sensors("temperature", multiple=True)
     fields[outdoor_key] = HOUSE[CONF_OUTDOOR]
+    fields[vol.Required(CONF_TARGET, default=DEFAULT_TARGET)] = HOUSE[CONF_TARGET]
     fields[vol.Required(CONF_DESIGN, default=DEFAULT_DESIGN)] = HOUSE[CONF_DESIGN]
     return vol.Schema(fields)
 
@@ -143,7 +148,8 @@ ROOM_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): sel.TextSelector(),
         vol.Required(CONF_TEMPERATURE): _sensors("temperature", multiple=True),
-        vol.Required(CONF_TARGET, default=DEFAULT_TARGET): _number(10, 28, 0.5, "°C"),
+        vol.Optional(CONF_TARGET): _number(10, 28, 0.5, "°C"),
+        vol.Required(CONF_COUNTS, default=True): sel.BooleanSelector(),
         vol.Optional(CONF_DEMAND): sel.EntitySelector(
             sel.EntitySelectorConfig(domain=Platform.SENSOR)
         ),
@@ -293,7 +299,12 @@ class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._finish()
 
     async def _finish(self, *more: ConfigSubentryData) -> ConfigFlowResult:
-        rooms = await describe_rooms(self.hass, self._rooms, self._house[CONF_OUTDOOR])
+        rooms = await describe_rooms(
+            self.hass,
+            self._rooms,
+            self._house[CONF_OUTDOOR],
+            self._house[CONF_TARGET],
+        )
         return self.async_create_entry(
             title="House Fingerprint",
             data={},
@@ -429,6 +440,7 @@ class RoomFlow(_SubentryFlow):
             self.hass,
             [user_input[CONF_TEMPERATURE]],
             self._get_entry().options[CONF_OUTDOOR],
+            self._get_entry().options.get(CONF_TARGET, DEFAULT_TARGET),
         )
         return self.async_create_entry(title=room[CONF_NAME], data=room)
 

@@ -66,7 +66,9 @@ A high ratio is good: the radiator is large for what the room loses.
 
 **Result.** The median ratio of the nights that have the same source. The error is the 95 % error of the median. One night is similar to the next (a correlation of at least 0.3 is assumed), so 60 nights are worth about 30 or less. For few nights, Student's t makes the error larger. At least 10 nights are necessary.
 
-**Needed flow temperature.** Solve the balance for the water at the target room temperature and the design outdoor temperature. The house needs the highest value of all rooms. That room is the limiting room. A room that has no new nights after a change still counts with its old value: water that is too cold for one room is worse than an answer that is too careful.
+**Needed flow temperature.** Solve the balance for the water at the target room temperature and the design outdoor temperature. The house needs the highest value of all rooms that count for it. A room with floor heating or one that is kept cool can be left out. That room is the limiting room. A room that has no new nights after a change still counts with its old value: water that is too cold for one room is worse than an answer that is too careful.
+
+**The next setting of the heating curve.** The needed flow temperature is a calculation for a day that is far colder than the measured ones, and its error is 5 to 12 K. As a setting to try, it can be far too low or too high. So the advice does not use it. It starts from the mean temperature of each room in the last 3 good nights with the present setting, and calculates only the difference that a cooler curve makes in the coldest of these nights. One step is 3 K or less. No measured room may get more than 1 K colder than wanted. If one already is, the advice is a warmer curve. Above 7 °C outside, there is no advice, because then every curve is warm enough. `tests/test_advice.py` follows the advice through simulated winters.
 
 **Extrapolation.** The design temperature is mostly far below the coldest night on record. In the test data the ratio changes by up to 1.5 % for each K outside. Thus the error of the needed flow temperature gets 1 % of the ratio for each K between the coldest night and the design temperature. The interface always shows the coldest night.
 
@@ -123,8 +125,9 @@ manual readings ─────┘                                      └─> 
 - `coordinator.py`: reads the statistics and the readings, calls the core. Runs once a day at 07:00 and after each change of the settings.
 - `config_flow.py`: the main settings, and subentries for rooms, heating curves and changes.
 - `sensor.py`: needed flow temperature of the house and of each room, limiting room, heat loss, heat load.
+- `advice.py`: the report in words: the next step for the heating curve, what a person has to do, and the summary.
 - `services.py`: `get_results`, `add_meter_reading`, `remove_meter_reading`.
-- `reminder.py`: if turned on, a weekly notification to the phone app. A reply goes through `add_meter_reading`, so the same checks apply.
+- `reminder.py`: if turned on, a weekly notification to the phone app. A reply goes through `add_meter_reading`, so the same checks apply. The time of the last question is stored, so that a start after the planned time can ask late.
 - `frontend/house-fingerprint-card.js`: one card, no build step.
 
 A sensor can be replaced: the settings take several flow, return and room sensors, and a later one counts in the hours that both have. So the time before a heat pump is not lost.

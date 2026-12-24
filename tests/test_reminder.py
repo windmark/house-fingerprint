@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -174,3 +175,47 @@ async def test_the_settings(home, freezer):
     await home.async_block_till_done(wait_background_tasks=True)
     await at_ten(home, freezer, TOMORROW)
     assert len(sent) == 1
+
+
+async def restart_at(hass, entry, freezer, time):
+    """Home Assistant is off until this time."""
+    await hass.config_entries.async_unload(entry.entry_id)
+    freezer.move_to(time)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_a_missed_reminder_comes_after_the_start(home, freezer):
+    sent = async_mock_service(home, "notify", PHONE)
+    entry = await set_up(home, reminder=weekly())
+    assert not sent
+    noon = TOMORROW.replace(hour=12, minute=0)
+    await restart_at(home, entry, freezer, noon)
+    assert len(sent) == 1
+    await restart_at(home, entry, freezer, noon + timedelta(hours=1))
+    assert len(sent) == 1
+    # Four days late is too late.
+    await restart_at(home, entry, freezer, noon + timedelta(days=11))
+    assert len(sent) == 1
+
+
+async def test_a_new_schedule_does_not_ask_for_the_past(home):
+    sent = async_mock_service(home, "notify", PHONE)
+    entry = await set_up(home, reminder=weekly())
+    today = weekly(day=f"{NOW:%a}".lower(), time="01:00:00")
+    home.config_entries.async_update_entry(entry, options=HOUSE | {"reminder": today})
+    await home.async_block_till_done(wait_background_tasks=True)
+    assert not sent
+
+
+async def test_a_phone_that_is_gone_is_a_repair(home):
+    async_mock_service(home, "notify", PHONE)
+    phones = ["mobile_app_old_phone", PHONE]
+    entry = await set_up(home, reminder=weekly(phones=phones))
+    issue = ir.async_get(home).async_get_issue(DOMAIN, "missing_phone")
+    assert issue.translation_placeholders == {"phones": "old_phone"}
+    home.config_entries.async_update_entry(
+        entry, options=HOUSE | {"reminder": weekly()}
+    )
+    await home.async_block_till_done(wait_background_tasks=True)
+    assert ir.async_get(home).async_get_issue(DOMAIN, "missing_phone") is None

@@ -23,14 +23,17 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from . import core
+from .advice import curve_text, next_steps, summary
 from .const import (
     CONF_CHANGED_ROOMS,
+    CONF_COUNTS,
     CONF_DEMAND,
     CONF_DESIGN,
     CONF_DESIGN_FLOW,
     CONF_END,
     CONF_FLOW,
     CONF_GAS_FACTOR,
+    CONF_GOAL,
     CONF_METERS,
     CONF_NEW_HEATING,
     CONF_NIGHT_REDUCTION,
@@ -43,6 +46,7 @@ from .const import (
     CONF_TEMPERATURE,
     DEFAULT_GAS_FACTOR,
     DEFAULT_SPREAD,
+    DEFAULT_TARGET,
     DOMAIN,
     SUBENTRY_CHANGE,
     SUBENTRY_CURVE,
@@ -252,7 +256,9 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         first = min([*starts, *flow], default=0)
         first_day = datetime.fromtimestamp(first, tz).date()
 
+        wanted = float(options.get(CONF_TARGET, DEFAULT_TARGET))
         rooms = []
+        tested = []
         indoor: dict[str, dict[date, float]] = {}
         for entry in self._subentries(SUBENTRY_ROOM):
             hourly = read(entry.data[CONF_TEMPERATURE])
@@ -285,7 +291,26 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                 if entry.subentry_id in s.data.get(CONF_CHANGED_ROOMS, [])
             }
             judged = {day: night for day, night in judged.items() if day >= first_day}
-            rooms.append(_room(entry, judged, changes, swapped, phase, design))
+            target = float(entry.data.get(CONF_TARGET, wanted))
+            room, recent_nights = _room(
+                entry, judged, changes, swapped, phase, design, target
+            )
+            rooms.append(room)
+            if recent_nights and room["counts"]:
+                fit, good = recent_nights
+                good = [
+                    n
+                    for n in good
+                    if n.day > today - timedelta(days=core.TEST_DAYS)
+                    # Not before the first whole day of the setting in use
+                    and (
+                        n.source != "curve"
+                        or (current and n.day > current.start + timedelta(days=1))
+                    )
+                ]
+                tested.append(
+                    core.Tested(room["name"], target, fit, good[-core.TEST_NIGHTS :])
+                )
 
         heat, silent_meters = self._heat_by_day(changes)
         house = self._house(heat, outdoor, readings, changes, phase, indoor)
@@ -297,6 +322,8 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
             "knows_flow": bool(flow) or current is not None,
             # What the results assume, if no sensor measures the water
             "curve": None if flow or not current else asdict(current),
+            "target": wanted,
+            "goal_flow": options.get(CONF_GOAL),
             "mild": bool(week) and fmean(week) >= core.HEATING_LIMIT,
             "phase": phase,
             "changes": [
@@ -316,7 +343,19 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
             **_limit(rooms),
             "house": house,
         }
-        return report | _status(report, today)
+        report |= _status(report, today)
+        sensed = any(r.fit.source != "curve" for r in tested)
+        step = core.next_step(
+            tested,
+            current.design_flow if current and not sensed else None,
+            options.get(CONF_GOAL),
+            design,
+        )
+        report["test"] = asdict(step) | {
+            "text": curve_text(step, entered=not sensed) if tested else None
+        }
+        report["next_steps"] = next_steps(report, today)
+        return report | {"summary": summary(report, today)}
 
     def _house(
         self,
@@ -387,8 +426,9 @@ def _room(
     swapped: set[str],
     phase: int,
     design: float,
-) -> Report:
-    target = float(entry.data[CONF_TARGET])
+    target: float,
+) -> tuple[Report, tuple[core.RoomFit, list[core.Night]] | None]:
+    """The report of a room, and its fit with the nights of the present phase."""
     phases = core.by_phase(
         [n for n in judged.values() if isinstance(n, core.Night)], changes
     )
@@ -408,6 +448,8 @@ def _room(
         "id": entry.subentry_id,
         "name": entry.data[CONF_NAME],
         "target": target,
+        # If it may set the flow temperature of the house
+        "counts": bool(entry.data.get(CONF_COUNTS, True)),
         # The nights of one source make a fit, so the largest group counts.
         "nights": counts[phase],
         "phases": counts,
@@ -421,6 +463,9 @@ def _room(
     for number, group in reversed(phases.items()):
         if fit := core.best_fit(group):
             flow, error = core.needed_flow(fit, target, design)
+            nights = sorted(
+                (n for n in group if n.source == fit.source), key=lambda n: n.day
+            )
             return report | {
                 "outdated": number < phase,
                 "needed_flow": flow,
@@ -431,15 +476,15 @@ def _room(
                 "coldest_night": fit.coldest,
                 "source": fit.source,
                 "held_back": fit.held_back,
-            }
-    return report
+            }, ((fit, nights) if number == phase else None)
+    return report, None
 
 
 def _limit(rooms: list[Report]) -> Report:
     """The room that needs the hottest water. A room that was last measured
     before a change still counts: water that is too cold for it is worse than an
     answer that is too careful."""
-    known = [r for r in rooms if "needed_flow" in r]
+    known = [r for r in rooms if "needed_flow" in r and r["counts"]]
     if not known:
         return {"needed_flow": None, "limiting_room": None}
     worst = max(known, key=lambda r: r["needed_flow"])

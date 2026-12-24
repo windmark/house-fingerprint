@@ -626,3 +626,89 @@ async def test_the_weeks_after_a_change_are_counted_on_their_own(home):
 async def test_the_first_night_of_a_curve_is_not_missing_data(recorded):
     await set_up(recorded, study(), curve(start="2027-01-10"))
     assert (await results(recorded))["rooms"][0]["skipped"] == {}
+
+
+async def test_the_wanted_temperature_of_the_house_and_of_a_room(recorded):
+    own = subentry("room", "Bathroom", temperature_sensor=BATH, target_temperature=23)
+    plain = subentry("room", "Study", temperature_sensor=STUDY)
+    entry = await set_up(recorded, plain, own, curve(), target_temperature=21.0)
+    before = {r["name"]: r for r in (await results(recorded))["rooms"]}
+    assert {n: r["target"] for n, r in before.items()} == {"Study": 21, "Bathroom": 23}
+    options = {**entry.options, "target_temperature": 19.0}
+    recorded.config_entries.async_update_entry(entry, options=options)
+    await recorded.async_block_till_done(wait_background_tasks=True)
+    after = {r["name"]: r for r in (await results(recorded))["rooms"]}
+    assert {n: r["target"] for n, r in after.items()} == {"Study": 19, "Bathroom": 23}
+    assert after["Study"]["needed_flow"] < before["Study"]["needed_flow"] - 3
+    assert after["Bathroom"]["needed_flow"] == before["Bathroom"]["needed_flow"]
+
+
+async def test_a_room_can_be_left_out_of_the_house(recorded):
+    entry = await set_up(recorded, study(), BATHROOM, curve())
+    assert (await results(recorded))["limiting_room"] == "Study"
+    old = next(s for s in entry.subentries.values() if s.title == "Study")
+    recorded.config_entries.async_update_subentry(
+        entry, old, data={**old.data, "counts": False}
+    )
+    await recorded.async_block_till_done(wait_background_tasks=True)
+    report = await results(recorded)
+    assert report["limiting_room"] == "Bathroom"
+    assert report["test"]["room"] == "Bathroom"
+    assert report["rooms"][0]["needed_flow"]
+    assert "not counted for the house" in report["summary"]
+
+
+async def test_the_temperature_of_a_room_can_be_cleared(recorded):
+    entry = await set_up(recorded, study(target_temperature=23.0), curve())
+    (old, _) = entry.subentries
+    flow = await entry.start_subentry_reconfigure_flow(recorded, old)
+    saved = await recorded.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {"name": "Study", "temperature_sensor": [STUDY], "counts": True},
+    )
+    assert saved["type"] is FlowResultType.ABORT
+    await recorded.async_block_till_done(wait_background_tasks=True)
+    assert (await results(recorded))["rooms"][0]["target"] == 20
+
+
+async def test_the_advice_and_the_summary(recorded):
+    windows = subentry("change", "Windows", start="2027-03-01", end="2027-03-05")
+    await set_up(recorded, study(), BATHROOM, curve(), windows, goal_flow=50)
+    await recorded.services.async_call(
+        DOMAIN,
+        "add_meter_reading",
+        {"value": 5000, "time": "2027-01-10 12:00:00"},
+        blocking=True,
+    )
+    report = await results(recorded)
+    step = report["test"]
+    assert step["current"] == 60
+    assert step["advice"] in ("lower", "limit", "raise")
+    if step["advice"] == "lower":
+        assert 57 <= step["flow"] < 60
+    text = " ".join(report["next_steps"])
+    assert "Before Windows: 0 of 6 cold weeks" in text
+    assert "Read the gas meter. The last reading is from 10 January." in text
+    assert "sensors for the flow and return" in text
+    assert "- Study: " in report["summary"]
+    assert "2027-01-10: 5000 m³" in report["summary"]
+    assert status_of(recorded).attributes["next_steps"] == report["next_steps"]
+
+
+async def test_no_advice_right_after_a_new_curve(recorded):
+    new = curve(start="2027-01-30")
+    await set_up(recorded, study(), curve(), new)
+    step = (await results(recorded))["test"]
+    assert (step["advice"], step["nights"]) == ("wait", 0)
+
+
+async def test_a_valve_that_is_mostly_closed_is_named(recorded):
+    hours = weather(START, 62, 1)
+    await record_means(recorded, {"sensor.valve": dict.fromkeys(hours, 10.0)})
+    await set_up(recorded, study(demand_sensor="sensor.valve"), curve())
+    steps = (await results(recorded))["next_steps"]
+    assert any(s.startswith("Open the valve of Study fully") for s in steps)
+
+
+def status_of(hass):
+    return hass.states.get(f"{HOUSE_SENSOR}_status")

@@ -18,6 +18,8 @@ CONF_MORE_ROOMS = "more_rooms"
 CONF_TEMPERATURE = "temperature_sensor"
 CONF_DEMAND = "demand_sensor"
 CONF_TARGET = "target_temperature"
+CONF_COUNTS = "counts"
+CONF_GOAL = "goal_flow"
 
 CONF_DESIGN_FLOW = "design_flow"
 CONF_OFFSET = "offset"
