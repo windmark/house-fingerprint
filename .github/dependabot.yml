@@ -4,6 +4,9 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # Follows the version that Home Assistant pins, by hand.
+      - dependency-name: habluetooth
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
