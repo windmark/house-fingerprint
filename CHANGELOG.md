@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.8.0] - 2026-12-24
+
 **Make a backup before you update.** The settings are converted, and an older version cannot read them.
 
 ### Added
