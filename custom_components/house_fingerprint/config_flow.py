@@ -201,7 +201,7 @@ class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_water()
         return self.async_show_form(
             step_id="user",
-            data_schema=_setup_schema(find_thermometers(self.hass)),
+            data_schema=_setup_schema(await find_thermometers(self.hass)),
             errors=errors,
         )
 

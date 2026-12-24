@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from statistics import fmean
 from typing import Any
@@ -38,6 +38,8 @@ HEATED = 18.0
 # In this range, a room's usual temperature is taken as its target.
 TARGETS = (16.0, 23.0)
 USUAL = timedelta(days=30)
+# Stands in for a sensor that has not reported since a restart.
+RECENT = timedelta(days=3)
 WINTER = 12.0
 
 
@@ -84,7 +86,7 @@ def _area(hass: HomeAssistant, entry: er.RegistryEntry) -> str | None:
     return area.name if area else None
 
 
-def find_thermometers(hass: HomeAssistant) -> list[Thermometer]:
+async def find_thermometers(hass: HomeAssistant) -> list[Thermometer]:
     """The best thermometer of each area, by name of the area."""
     registry = er.async_get(hass)
     beside: dict[str, set[str | None]] = defaultdict(set)
@@ -122,6 +124,13 @@ def find_thermometers(hass: HomeAssistant) -> list[Thermometer]:
                 bool(OUTDOOR.search(f"{area} {entry.entity_id}")),
             )
         )
+    silent = {t.entity_id for a in areas.values() for t in a if t.celsius is None}
+    recent = await _usual(hass, silent, RECENT) if silent else {}
+    for area, found in areas.items():
+        areas[area] = [
+            replace(t, celsius=recent.get(t.entity_id)) if t.celsius is None else t
+            for t in found
+        ]
     return [
         min(
             found,
@@ -175,12 +184,14 @@ def _find_demand(hass: HomeAssistant, room: str) -> str | None:
     return None
 
 
-async def _usual(hass: HomeAssistant, entity_ids: set[str]) -> dict[str, float]:
-    """The mean temperature of each sensor in the last weeks."""
+async def _usual(
+    hass: HomeAssistant, entity_ids: set[str], period: timedelta = USUAL
+) -> dict[str, float]:
+    """The mean temperature of each sensor in the last days or weeks."""
     rows = await get_instance(hass).async_add_executor_job(
         statistics_during_period,
         hass,
-        dt_util.utcnow() - USUAL,
+        dt_util.utcnow() - period,
         None,
         entity_ids,
         "day",

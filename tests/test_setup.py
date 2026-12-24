@@ -109,8 +109,8 @@ def busy(home):
     return home
 
 
-def test_each_area_gives_its_best_thermometer(busy):
-    found = {t.area: t for t in find_thermometers(busy)}
+async def test_each_area_gives_its_best_thermometer(busy):
+    found = {t.area: t for t in await find_thermometers(busy)}
     assert {area: t.entity_id for area, t in found.items()} == {
         "Balkon": "sensor.north_thermometer_temperature",
         "Basement": "sensor.cellar_thermometer_temperature",
@@ -128,6 +128,26 @@ def test_each_area_gives_its_best_thermometer(busy):
     }
     assert found["Office"].label == "Office, 19.1 °C (office_thermometer)"
     assert found["Pantry"].label == "Pantry, no data (pantry_thermometer)"
+
+
+async def test_right_after_a_restart_the_recorder_stands_in(busy):
+    """Zigbee sensors say nothing for a minute, just when the setup is opened."""
+    hours = weather(START, 62, 1)
+    office = "sensor.office_thermometer_temperature"
+    outside = "sensor.outside_thermometer_temperature"
+    await record_means(
+        busy, {office: dict.fromkeys(hours, 19.0), outside: dict.fromkeys(hours, 2.0)}
+    )
+    for state in busy.states.async_all("sensor"):
+        busy.states.async_set(state.entity_id, "unknown", state.attributes)
+    found = {t.area: t for t in await find_thermometers(busy)}
+    assert found["Office"].entity_id == office
+    assert found["Office"].heated
+    assert found["Outside"].celsius == pytest.approx(2)
+    assert found["Pantry"].celsius is None
+    done = await start(busy)
+    keys = {str(k): k.default() for k in done["data_schema"].schema if k in ("rooms",)}
+    assert keys == {"rooms": [office]}
 
 
 async def start(hass):
