@@ -29,12 +29,21 @@ Optional:
 
 ## Install
 
-1. In HACS, add `https://github.com/windmark/house-fingerprint` as a custom repository of the type Integration.
-2. Download **House Fingerprint** and restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration** and select **House Fingerprint**.
-4. Select your thermometers. Each one becomes a room with the name of its area.
-5. If you have no flow temperature sensor, select **Add heating curve**. Add one for each setting that you used, with the day you set it. Past nights then count too.
-6. Add the card **House Fingerprint** to a dashboard.
+[![Open your Home Assistant instance and open the repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=windmark&repository=house-fingerprint&category=integration)
+
+Or in HACS, add `https://github.com/windmark/house-fingerprint` as a custom repository of the type Integration.
+
+Download **House Fingerprint** and restart Home Assistant.
+
+### Setup
+
+[![Open your Home Assistant instance and start setting up House Fingerprint.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=house_fingerprint)
+
+Or go to **Settings → Devices & services → Add integration** and select **House Fingerprint**.
+
+1. Select your thermometers. Each one becomes a room with the name of its area.
+2. If you have no flow temperature sensor, select **Add heating curve**. Add one for each setting that you used, with the day you set it. Past nights then count too.
+3. Add the card **House Fingerprint** to a dashboard.
 
 ## Use
 
