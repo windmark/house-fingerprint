@@ -44,7 +44,7 @@ Or go to **Settings → Devices & services → Add integration** and select **Ho
 1. **Your rooms.** The best thermometer of each area is already selected, and the outdoor ones are recognized. Clear the rooms that you do not heat.
 2. **Your heating water.** Enter the heating curve that is set at your controller, or select a flow temperature sensor. Past nights then count too.
 
-The target temperature of each room starts at the temperature that the room usually has in winter. A heating demand sensor of the room is found too. You can change both in the settings of the room.
+Enter the temperature that you want in your rooms. Each room can have its own in its settings, and a room that is usually warmer, like a bathroom, gets one at the setup. A heating demand sensor of the room is found too.
 
 Did you change the heating curve before? Add the older settings with **Add heating curve**, with the day you set each one.
 
@@ -60,9 +60,23 @@ The card says "at most" if a valve seems to hold a room back. The room then need
 
 Below the slider, a room that stays too cold also shows how much stronger its radiator must be.
 
-Check the target temperature of each room. A room that you keep cool on purpose must not set the flow temperature of the whole house.
+Check the temperature that you want in each room. For a room with floor heating, or one that you keep cool on purpose, switch off **Counts for the house** in its settings.
 
 Open the valves of the rooms that you want to measure. A closed valve looks like a small radiator.
+
+### Try cooler water
+
+The card suggests the next setting of the heating curve. It is a small step of 1 to 3 °C, and only if no measured room should get more than 1 °C colder than you want in weather like now. It starts from what your rooms have at night, not from the calculated flow temperature.
+
+After 3 good nights with the new setting, the card says if it can go further, or if a room got too cold. If you enter a **Flow temperature you aim for**, for example the one of a planned heat pump, the advice stops there.
+
+You change the heating curve yourself. Do it only in weeks in which you can watch the rooms, and go back in frost if a room gets too cold.
+
+### What to do next, and a summary
+
+The card lists what only you can do: a valve to open, a gas reading, a curve to enter, or what is missing before a planned change.
+
+**Summary to send or keep** at the end of the card has all results as text, for an installer or as a record of the time before the work.
 
 ### Changes
 
@@ -86,7 +100,7 @@ So that the result is right:
 
 Type in the gas meter in the card, with the date that you read it. You can add readings from the past, and tap a saved one to change it. Readings from the same winter, one to four weeks apart, are the most useful. A heat meter or gas meter sensor in the settings does this for you.
 
-To be reminded, turn on **Weekly gas reading** in the settings and select your phone, a day and a time. The notification has a field for the reading, so you do not have to open Home Assistant. On an iPhone, hold the notification to see it. The answer shows the gas used per day, so a typing mistake is easy to see and to correct. The reminder pauses in warm weeks.
+To be reminded, turn on **Weekly gas reading** in the settings and select your phone, a day and a time. The notification has a field for the reading, so you do not have to open Home Assistant. On an iPhone, hold the notification to see it. The answer shows the gas used per day, so a typing mistake is easy to see and to correct. The reminder pauses in warm weeks. If Home Assistant was off at that time, it comes after the start, up to two days late.
 
 After a change, the card compares the heat that the house needs in the same weather and with the same room temperature. This is the best proof for windows and insulation, because radiators and valves have no influence on it. It needs 6 cold weeks before the work and 6 after it.
 

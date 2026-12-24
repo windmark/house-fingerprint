@@ -192,12 +192,13 @@ async def test_the_whole_setup_is_three_taps(busy):
     assert curve.title == "61 °C from 2026-12-09"
     assert curve.data["spread"] == 4
     settings = {s.title: s.data for s in rooms}
-    # The usual temperature is the target, within a sensible range.
-    assert {n: d["target_temperature"] for n, d in settings.items()} == {
+    # Only the warm bathroom gets a temperature of its own. The office has 19 °C,
+    # but that can be the best it gets.
+    assert entry.options["target_temperature"] == 20
+    assert {n: d.get("target_temperature") for n, d in settings.items()} == {
         "Bathroom": 23.0,
-        "Living Room": 20.0,
-        # It has 19 °C, but that can be the best it gets.
-        "Office": 20.0,
+        "Living Room": None,
+        "Office": None,
     }
     assert settings["Office"]["demand_sensor"] == "sensor.office_heating_power"
     assert "demand_sensor" not in settings["Bathroom"]
@@ -218,8 +219,8 @@ async def test_summer_temperatures_are_no_targets(busy):
         flow["flow_id"], {"next_step_id": "later"}
     )
     await busy.async_block_till_done(wait_background_tasks=True)
-    targets = {s.data["target_temperature"] for s in done["result"].subentries.values()}
-    assert targets == {20.0}
+    rooms = done["result"].subentries.values()
+    assert not any("target_temperature" in s.data for s in rooms)
 
 
 async def test_the_setup_with_water_sensors(busy):

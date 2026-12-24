@@ -28,7 +28,7 @@ from .coordinator import (
     FingerprintCoordinator,
     readings_store,
 )
-from .reminder import async_setup_reminder
+from .reminder import PHONE_ISSUE, asked_store, async_setup_reminder
 from .services import async_setup_services
 
 PLATFORMS = (Platform.SENSOR,)
@@ -114,4 +114,6 @@ async def async_remove_entry(
     hass: HomeAssistant, entry: FingerprintConfigEntry
 ) -> None:
     await readings_store(hass, entry.entry_id).async_remove()
+    await asked_store(hass, entry.entry_id).async_remove()
     ir.async_delete_issue(hass, DOMAIN, SILENT_ISSUE)
+    ir.async_delete_issue(hass, DOMAIN, PHONE_ISSUE)

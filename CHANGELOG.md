@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- The card suggests the next setting of the heating curve: a small step, and only if the measured rooms stay warm enough.
+- The temperature you want can be set for the whole house, and for each room.
+- A room can be left out of the result for the house, for example one with floor heating.
+- The card lists what to do next, for example a valve to open or a gas reading.
+- A summary as text, to send to an installer or to keep.
+- An optional flow temperature that you aim for. The slider starts there.
+- A repair tells if a phone for the weekly reminder is gone.
+
+### Changed
+
+- A new room uses the temperature of the house. Only a room that is usually warmer gets its own.
+
+### Fixed
+
+- The weekly reminder was lost if Home Assistant was off at that time.
+
 ## [0.8.0] - 2026-12-24
 
 **Make a backup before you update.** The settings are converted, and an older version cannot read them.

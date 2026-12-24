@@ -61,6 +61,19 @@ HELD_BACK = 1.12
 # In these months, the sun in the walls would look the same.
 SUNNY = (2, 3, 4)
 
+# A test with cooler water: so many good nights with one setting, in at most so
+# many days, that are cold enough to say something.
+TEST_NIGHTS = 3
+TEST_DAYS = 7
+TEST_OUTDOOR = 7.0
+# One step goes down by at most this, in K on the design day, and no measured
+# room may get colder than wanted by more than this.
+TEST_STEP = 3
+TEST_SAG = 1.0
+# How far the setting that the sensors show may move in one test, in K.
+TEST_STEADY = 3.0
+LOWEST_FLOW = 35.0
+
 HEATING_LIMIT = 14.0
 # The part of a reading period that may be warmer than that.
 MAX_WARM = 0.1
@@ -439,6 +452,104 @@ def room_at(
         else:
             high = room
     return low
+
+
+def _design_flow(night: Night, design: float) -> float:
+    """The flow temperature on the design day of the curve through this night."""
+    share = (CURVE_FOOT - night.outdoor) / (CURVE_FOOT - design)
+    flow = night.water + night.half_spread
+    return CURVE_FOOT + (flow - CURVE_FOOT) / _power(share, 1 / EXPONENT)
+
+
+@dataclass(frozen=True)
+class Tested:
+    """A room that a test with cooler water must keep warm."""
+
+    name: str
+    target: float
+    fit: RoomFit
+    # Its good nights with the present setting, the last ones
+    nights: Sequence[Night]
+
+
+@dataclass(frozen=True)
+class Step:
+    """What to do with the heating curve next."""
+
+    # wait: too few nights with this setting. mild: too warm outside to tell.
+    # raise: a room is too cold. lower: try flow. limit: one degree less would
+    # make a room too cold. goal: the curve is as low as it has to be.
+    advice: Literal["wait", "mild", "raise", "lower", "limit", "goal"]
+    nights: int = 0
+    # Flow temperatures on the design day: the present and the advised one
+    current: float | None = None
+    flow: float | None = None
+    # The room that decides, what it has or is expected to get, and what it wants
+    room: str | None = None
+    temperature: float | None = None
+    target: float | None = None
+
+
+def next_step(
+    rooms: Sequence[Tested], current: float | None, goal: float | None, design: float
+) -> Step:
+    """A small step to cooler water, only as far as every measured room stays
+    warm enough in the weather of the last nights.
+
+    It starts from what the rooms have now, not from the needed flow
+    temperature: that one is a calculation for a day that is far colder, and its
+    error is larger than a step.
+
+    current: the setting that was entered, or None to take it from the nights."""
+    ready = [r for r in rooms if len(r.nights) >= TEST_NIGHTS]
+    count = max((len(r.nights) for r in rooms), default=0)
+    if not ready:
+        return Step("wait", count, current)
+    if current is None:
+        settings = [_design_flow(n, design) for n in ready[0].nights]
+        if max(settings) - min(settings) > TEST_STEADY:
+            return Step("wait", 0)
+        current = float(round(fmean(settings)))
+    now = {r.name: fmean(n.indoor for n in r.nights) for r in ready}
+    coldest = min(ready, key=lambda r: now[r.name] - r.target)
+
+    def step(
+        advice: Literal["mild", "raise", "lower", "limit", "goal"],
+        flow: float | None = None,
+        room: Tested = coldest,
+        temperature: float | None = None,
+    ) -> Step:
+        got = now[room.name] if temperature is None else temperature
+        return Step(advice, count, current, flow, room.name, got, room.target)
+
+    if now[coldest.name] < coldest.target - TEST_SAG:
+        return step("raise", current + TEST_STEP)
+    if fmean(n.outdoor for n in ready[0].nights) > TEST_OUTDOOR:
+        return step("mild")
+    lowest = LOWEST_FLOW if goal is None else goal
+    if current <= lowest:
+        return step("goal")
+
+    def expected(room: Tested, flow: float) -> float:
+        """In the coldest of the nights, so with some reserve."""
+        outdoor = min(n.outdoor for n in room.nights)
+        share = _power((CURVE_FOOT - outdoor) / (CURVE_FOOT - design), 1 / EXPONENT)
+
+        def at(design_flow: float) -> float:
+            water = CURVE_FOOT + (design_flow - CURVE_FOOT) * share
+            return room_at(room.fit.ratio, water, outdoor, room.fit.half_spread)
+
+        return now[room.name] - at(current) + at(flow)
+
+    limiting, got = coldest, now[coldest.name]
+    for less in range(TEST_STEP, 0, -1):
+        flow = max(lowest, current - less)
+        after = {r.name: expected(r, flow) for r in ready}
+        limiting = min(ready, key=lambda r: after[r.name] - r.target)
+        got = after[limiting.name]
+        if got >= limiting.target - TEST_SAG:
+            return step("lower", flow, limiting, got)
+    return step("limit", None, limiting, got)
 
 
 def phase_of(first: date, last: date, changes: Sequence[Change]) -> int | None:

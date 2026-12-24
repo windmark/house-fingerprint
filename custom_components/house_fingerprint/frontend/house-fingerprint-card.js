@@ -84,6 +84,12 @@
     ul { list-style: none; margin: 0; padding: 0; }
     li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
     li span:last-child { text-align: right; }
+    .steps { list-style: disc; padding-left: 20px; }
+    .steps li { display: list-item; line-height: 1.45; }
+    textarea { width: 100%; box-sizing: border-box; height: 220px; padding: 10px;
+      font: 13px/1.4 monospace; border-radius: 8px; margin: 4px 0 8px;
+      border: 1px solid var(--divider-color, #ccc); background: transparent;
+      color: var(--primary-text-color, #222); }
     .facts { display: flex; gap: 28px; }
     .facts b { display: block; font-size: 1.5em; font-weight: 500; }
     form { display: grid; gap: 10px; margin-top: 10px; }
@@ -155,9 +161,9 @@
   const roomRow = (room, flow, outdoor) => {
     if (room.needed_flow === undefined) {
       return `<div class="room"><span>${esc(room.name)}</span>
-        <span class="soft">${room.nights} of ${
-          room.nights_needed
-        } nights</span>${
+        <span class="soft">${room.nights} of ${room.nights_needed} nights${
+          room.counts ? "" : ". Not counted for the house"
+        }</span>${
           skipped(room) && `<span class="soft">Skipped: ${skipped(room)}</span>`
         }</div>`;
     }
@@ -179,7 +185,7 @@
         room.target % 1 ? 1 : 0,
       )} °C${larger}${
         room.outdated ? ". Measured before the last change" : ""
-      }</span></div>`;
+      }${room.counts ? "" : ". Not counted for the house"}</span></div>`;
   };
 
   const percent = (x) =>
@@ -265,12 +271,6 @@
         return `<h3>${esc(c.name)}</h3><p class="soft">${state}</p>`;
       })
       .join("");
-    // A curve that was changed and not entered would look like better windows.
-    const last = r.changes.filter((c) => c.done).at(-1);
-    if (last && r.curve && r.curve.start < last.start)
-      html += `<p class="soft note">Is the heating curve still ${num(
-        r.curve.design_flow,
-      )} °C? If you changed it, add the new one in the settings. Without it, these results are wrong.</p>`;
     return (
       html ||
       `<h3>Before and after</h3><p class="soft">Do you plan new windows or a heat pump?
@@ -343,12 +343,25 @@
     return `<h3>Whole house</h3>${facts}${form}
       <p class="error" role="alert" hidden></p>${
         list &&
-        `<details ${listOpen ? "open" : ""}><summary>${plural(
+        `<details class="readings" ${listOpen ? "open" : ""}><summary>${plural(
           h.readings.length,
           "reading",
         )}, last on ${dateText(h.readings.at(-1).time)}</summary>
         <p class="soft">Tap a reading to change it.</p><ul>${list}</ul></details>`
       }`;
+  };
+
+  // What only a person can do, and a small test with cooler water
+  const nextPart = (r) => {
+    const steps = r.next_steps.map((s) => `<li>${esc(s)}</li>`).join("");
+    return (
+      (r.test.text
+        ? `<section><h3>Heating curve</h3><p>${esc(r.test.text)}</p></section>`
+        : "") +
+      (steps
+        ? `<section><h3>What to do next</h3><ul class="steps">${steps}</ul></section>`
+        : "")
+    );
   };
 
   class HouseFingerprintCard extends HTMLElement {
@@ -438,11 +451,15 @@
       if (!root) return;
       const cold = `${num(r.design_temperature)} °C`;
       const known = r.rooms.filter((x) => x.needed_flow !== undefined);
-      this._flow = this._picked ?? Math.round(r.needed_flow ?? 0);
+      this._flow = Math.round(
+        this._picked ?? r.goal_flow ?? r.needed_flow ?? 0,
+      );
       const limit = known.find((x) => x.id === r.limiting_room_id);
       const onSlider = root.activeElement?.id === "flow";
 
-      const open = r.rooms.length - known.length;
+      const counted = r.rooms.filter((x) => x.counts);
+      const measured = counted.filter((x) => x.needed_flow !== undefined);
+      const open = counted.length - measured.length;
       const head = limit
         ? `<p>On a ${cold} day, your house needs</p>
           <div class="big">${num(r.needed_flow)} °C <small>water, ± ${num(
@@ -455,8 +472,8 @@
           }</p>
           ${
             open
-              ? `<p>${known.length} of ${plural(
-                  r.rooms.length,
+              ? `<p>${measured.length} of ${plural(
+                  counted.length,
                   "room",
                 )} measured. Another one can need more.</p>`
               : ""
@@ -488,12 +505,17 @@
         ${this._config.title ? `<h2>${esc(this._config.title)}</h2>` : ""}
         <section>${head}</section>
         <section>${rooms}</section>
+        ${nextPart(r)}
         <section>${changesPart(r)}</section>
         ${
           this._config.show_house === false
             ? ""
             : `<section>${housePart(r, this._edited, this._listOpen)}</section>`
         }
+        <section><details class="summary"${this._summaryOpen ? " open" : ""}>
+          <summary>Summary to send or keep</summary>
+          <textarea readonly aria-label="Summary">${esc(r.summary)}</textarea>
+          <button type="button" class="copy">Copy</button></details></section>
       </ha-card>`;
       this._drawRooms();
       // The calendar icon of the date field follows the theme, not the system.
@@ -510,6 +532,28 @@
       slider?.addEventListener("change", () => (this._sliding = false));
       if (onSlider) slider?.focus();
       this._bindReadings(root);
+      this._bindSummary(root);
+    }
+
+    _bindSummary(root) {
+      root.querySelector(".summary").addEventListener("toggle", (event) => {
+        this._summaryOpen = event.target.open;
+      });
+      const button = root.querySelector(".copy");
+      button.addEventListener("click", async () => {
+        const text = root.querySelector("textarea");
+        text.focus();
+        text.select();
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(text.value);
+          copied = true;
+        } catch {
+          // Without https there is no clipboard, but the old way works.
+          copied = document.execCommand("copy");
+        }
+        button.textContent = copied ? "Copied" : "Select the text and copy it";
+      });
     }
 
     _bindReadings(root) {
@@ -529,9 +573,11 @@
         next.scrollIntoView?.({ block: "nearest" });
         if (time !== undefined) next.elements.value.focus();
       };
-      root.querySelector("details")?.addEventListener("toggle", (event) => {
-        this._listOpen = event.target.open;
-      });
+      root
+        .querySelector("details.readings")
+        ?.addEventListener("toggle", (event) => {
+          this._listOpen = event.target.open;
+        });
       root
         .querySelectorAll(".edit")
         .forEach((b) =>
@@ -552,7 +598,9 @@
     _drawRooms() {
       const r = this._report;
       const need = (x) => x.needed_flow ?? -1;
-      const known = r.rooms.filter((x) => x.needed_flow !== undefined);
+      const known = r.rooms.filter(
+        (x) => x.counts && x.needed_flow !== undefined,
+      );
       const cold = known.filter((x) =>
         isCold(x, this._flow, r.design_temperature),
       ).length;

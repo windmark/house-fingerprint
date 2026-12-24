@@ -90,6 +90,8 @@ HOUSE = (
             "nights": {x["name"]: x["nights"] for x in r["rooms"]},
             "gas_readings": len(r["house"]["readings"]),
             "silent_sensors": r["silent_sensors"],
+            "next_steps": r["next_steps"],
+            "curve_advice": r["test"]["text"],
         },
     ),
 )
@@ -111,6 +113,7 @@ ROOM = (
             "valve_holds_back": r.get("held_back"),
             "coldest_night": _round(r.get("coldest_night")),
             "target_temperature": r["target"],
+            "counts_for_the_house": r["counts"],
         },
     ),
     ReportDescription(
