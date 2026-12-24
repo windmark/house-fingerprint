@@ -46,6 +46,8 @@ MIN_DEMAND = 80.0
 MIN_NIGHTS = 10
 
 HEATING_LIMIT = 14.0
+# The part of a reading period that may be warmer than that.
+MAX_WARM = 0.1
 MIN_DAYS = 10
 MIN_PERIODS = 6
 MIN_SPREAD = 5.0
@@ -478,9 +480,13 @@ def reading_periods(
     for end in times[1:]:
         if end - start < 24 * HOUR:
             continue
-        inside = [v for h, v in outdoor.items() if start <= h < end]
+        inside = [outdoor[h] for h in sorted(outdoor) if start <= h < end]
         length = (end - start) / HOUR
-        if len(inside) >= 0.8 * length:
+        # On warm days the heat no longer follows the weather, so a period with a
+        # summer in it lies on no line.
+        days = [fmean(inside[i : i + 24]) for i in range(0, len(inside), 24)]
+        warm = sum(day >= HEATING_LIMIT for day in days)
+        if len(inside) >= 0.8 * length and warm <= MAX_WARM * len(days):
             periods.append(
                 Period(
                     datetime.fromtimestamp(start, tz).date(),

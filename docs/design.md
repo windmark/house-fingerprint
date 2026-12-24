@@ -96,7 +96,7 @@ With a heat meter, a gas meter or manual gas readings, a line through heat power
 
 Radiators have no influence on this. It is the best proof for windows and insulation.
 
-A meter sensor gives one point per day. A day counts only if the meter also has data on the day before and after it, because Home Assistant puts all the heat of a gap on one day. If there is more than one meter, all meters that the phase has must be there. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count. A fit needs 10 days or 6 reading periods, and 5 K between the coldest and the mildest.
+A meter sensor gives one point per day. A day counts only if the meter also has data on the day before and after it, because Home Assistant puts all the heat of a gap on one day. If there is more than one meter, all meters that the phase has must be there. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count, and at most 10 % of the days of a period may be warmer. A gap between two readings that has a summer in it does not count. A fit needs 10 days or 6 reading periods, and 5 K between the coldest and the mildest.
 
 Gas in m³ is multiplied by the heat that the boiler delivers per m³ (default 9.5 kWh). An error in this factor scales the W/K, but not a before/after change with the same boiler. If the heat source changes, 15 % is added to the error, because the real value is between about 8.3 and 11 kWh. After a change from gas to a heat pump, the heat meter of the heat pump must be a heat output meter, not an electricity meter.
 
