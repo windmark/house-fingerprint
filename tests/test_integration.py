@@ -469,7 +469,12 @@ async def test_options_and_removal(recorded, hass_storage):
     flow = await recorded.config_entries.options.async_init(entry.entry_id)
     await recorded.config_entries.options.async_configure(
         flow["flow_id"],
-        {"outdoor_sensors": [OUT], "design_temperature": -10, "gas_factor": 9.5},
+        {
+            "outdoor_sensors": [OUT],
+            "design_temperature": -10,
+            "gas_factor": 9.5,
+            "reminder": {},
+        },
     )
     await recorded.async_block_till_done(wait_background_tasks=True)
     assert (await results(recorded))["design_temperature"] == -10

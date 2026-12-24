@@ -31,6 +31,7 @@ All paths are in `custom_components/house_fingerprint/`, except the tests.
 | `discovery.py`                       | Finds the thermometers and settings for the setup              |
 | `sensor.py`                          | Sensors from the report                                        |
 | `services.py`                        | Actions: results and meter readings                            |
+| `reminder.py`                        | Weekly notification that takes a reading as a reply            |
 | `frontend/house-fingerprint-card.js` | The card. No build step                                        |
 | `translations/en.json`               | All texts of the integration                                   |
 | `tests/test_changes.py`              | What is claimed after a change, and what is not                |

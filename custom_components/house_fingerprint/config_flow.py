@@ -15,12 +15,14 @@ from homeassistant.config_entries import (
     OptionsFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_NAME, Platform
-from homeassistant.core import callback
+from homeassistant.const import CONF_ENABLED, CONF_NAME, WEEKDAYS, Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 
 from .const import (
     CONF_CHANGED_ROOMS,
+    CONF_DAY,
     CONF_DEMAND,
     CONF_DESIGN,
     CONF_DESIGN_FLOW,
@@ -32,12 +34,15 @@ from .const import (
     CONF_NEW_HEATING,
     CONF_OFFSET,
     CONF_OUTDOOR,
+    CONF_PHONES,
+    CONF_REMINDER,
     CONF_RETURN,
     CONF_ROOMS,
     CONF_SPREAD,
     CONF_START,
     CONF_TARGET,
     CONF_TEMPERATURE,
+    CONF_TIME,
     DEFAULT_DESIGN,
     DEFAULT_DESIGN_FLOW,
     DEFAULT_GAS_FACTOR,
@@ -145,6 +150,41 @@ ROOM_SCHEMA = vol.Schema(
 CURVE_SCHEMA = vol.Schema(
     {**CURVE, vol.Required(CONF_OFFSET, default=0): _number(-20, 20, 0.5, "K")}
 )
+
+
+def _reminder_schema(hass: HomeAssistant, saved: list[str]) -> vol.Schema:
+    prefix = "mobile_app_"
+    # A saved phone stays in the list when its app is not loaded.
+    phones = {
+        name
+        for name in hass.services.async_services().get("notify", {})
+        if name.startswith(prefix)
+    }.union(saved)
+    return vol.Schema(
+        {
+            vol.Required(CONF_ENABLED, default=False): sel.BooleanSelector(),
+            vol.Optional(CONF_PHONES): sel.SelectSelector(
+                sel.SelectSelectorConfig(
+                    options=[
+                        sel.SelectOptionDict(
+                            value=name,
+                            label=name.removeprefix(prefix).replace("_", " "),
+                        )
+                        for name in sorted(phones)
+                    ],
+                    multiple=True,
+                )
+            ),
+            vol.Required(CONF_DAY, default="sun"): sel.SelectSelector(
+                sel.SelectSelectorConfig(
+                    options=WEEKDAYS,
+                    translation_key="weekday",
+                    mode=sel.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(CONF_TIME, default="10:00:00"): sel.TimeSelector(),
+        }
+    )
 
 
 def _curve_title(data: Mapping[str, Any]) -> str:
@@ -284,13 +324,28 @@ class HouseOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            reminder = user_input[CONF_REMINDER]
+            if not reminder[CONF_ENABLED] or reminder.get(CONF_PHONES):
+                return self.async_create_entry(data=user_input)
+            errors["base"] = "no_phones"
+        saved = self.config_entry.options.get(CONF_REMINDER, {})
+        reminder_schema = _reminder_schema(self.hass, saved.get(CONF_PHONES, []))
+        schema = vol.Schema(
+            {
+                **HOUSE,
+                vol.Required(CONF_REMINDER): section(
+                    reminder_schema, {"collapsed": not errors}
+                ),
+            }
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(HOUSE), self.config_entry.options
+                schema, user_input or self.config_entry.options
             ),
+            errors=errors,
         )
 
 

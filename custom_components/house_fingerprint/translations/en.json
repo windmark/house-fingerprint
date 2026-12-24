@@ -75,8 +75,26 @@
           "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
           "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler.",
           "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows."
+        },
+        "sections": {
+          "reminder": {
+            "name": "Weekly gas reading",
+            "description": "A notification on your phone that takes the gas meter reading as a reply.",
+            "data": {
+              "enabled": "Remind me every week",
+              "phones": "Phones",
+              "day": "Day",
+              "time": "Time"
+            },
+            "data_description": {
+              "phones": "Phones with the Home Assistant app. The first reply is saved for all."
+            }
+          }
         }
       }
+    },
+    "error": {
+      "no_phones": "Select at least one phone for the weekly gas reading, or turn it off."
     }
   },
   "config_subentries": {
@@ -231,6 +249,19 @@
       "room_nights": {
         "name": "{room} good nights",
         "unit_of_measurement": "nights"
+      }
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
       }
     }
   },

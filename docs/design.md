@@ -113,6 +113,7 @@ manual readings ─────┘                                      └─> 
 - `config_flow.py`: the main settings, and subentries for rooms, heating curves and changes.
 - `sensor.py`: needed flow temperature of the house and of each room, limiting room, heat loss, heat load.
 - `services.py`: `get_results`, `add_meter_reading`, `remove_meter_reading`.
+- `reminder.py`: if turned on, a weekly notification to the phone app. A reply goes through `add_meter_reading`, so the same checks apply.
 - `frontend/house-fingerprint-card.js`: one card, no build step.
 
 Results are never stored. They are always calculated again from the statistics, so a better method also improves old results. Only the manual readings are stored. A repair issue names sensors that gave no statistics for 3 days, for example after a rename.
