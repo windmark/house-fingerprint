@@ -242,10 +242,13 @@
       "message": "The time of the reading is in the future."
     },
     "reading_out_of_order": {
-      "message": "This reading does not fit. A later reading must be higher than an earlier one."
+      "message": "This reading does not fit: on {date} the meter showed {value} m³."
     },
     "no_such_reading": {
       "message": "There is no reading at this time."
+    },
+    "reading_exists": {
+      "message": "There is already a reading in this hour."
     }
   },
   "services": {
@@ -264,6 +267,10 @@
         "time": {
           "name": "Time",
           "description": "When you read the meter. Leave it empty for now."
+        },
+        "replaces": {
+          "name": "Replaces",
+          "description": "The time of a saved reading that this one corrects."
         }
       }
     },

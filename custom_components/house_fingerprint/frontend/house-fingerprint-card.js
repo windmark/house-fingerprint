@@ -76,8 +76,8 @@
     li span:last-child { text-align: right; }
     .facts { display: flex; gap: 28px; }
     .facts b { display: block; font-size: 1.5em; font-weight: 500; }
-    form { display: flex; gap: 8px; margin-top: 10px; align-items: end; }
-    form label { flex: 1; min-width: 0; font-size: 0.92em;
+    form { display: grid; gap: 10px; margin-top: 10px; }
+    form label { min-width: 0; font-size: 0.92em;
       color: var(--secondary-text-color, #666); }
     form input { display: block; width: 100%; box-sizing: border-box; font: inherit;
       font-size: 16px; height: 44px; padding: 0 10px; margin-top: 4px;
@@ -87,8 +87,15 @@
       border-radius: 8px; cursor: pointer;
       background: var(--primary-color, #03a9f4);
       color: var(--text-primary-color, #fff); }
-    .last { margin-top: 8px; }
-    button.link { height: auto; min-height: 32px; padding: 0 6px; background: none;
+    input[type="datetime-local"] { -webkit-appearance: none; appearance: none;
+      text-align: left; color-scheme: light dark; }
+    .buttons { display: flex; gap: 8px; }
+    details { margin-top: 12px; }
+    summary { min-height: 32px; cursor: pointer;
+      color: var(--secondary-text-color, #666); }
+    li:has(.edit) { padding: 0; }
+    button.edit { display: flex; flex: 1; justify-content: space-between; }
+    button.link { min-height: 44px; padding: 0 6px; background: none;
       color: var(--primary-color, #03a9f4); }
     .error { color: var(--error-color, #db4437); margin-top: 8px; }
     :focus-visible { outline: 2px solid var(--primary-color, #03a9f4);
@@ -105,6 +112,22 @@
     Object.entries(room.skipped)
       .map(([reason, n]) => `${n} × ${SKIPS[reason] ?? esc(reason)}`)
       .join(", ");
+
+  // A time as a datetime-local input wants it, in the time zone of the browser
+  const localInput = (seconds) => {
+    const d = new Date(seconds * 1000);
+    return new Date(d - d.getTimezoneOffset() * 60e3)
+      .toISOString()
+      .slice(0, 16);
+  };
+  const dateText = (seconds) =>
+    new Date(seconds * 1000).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  const reading = (value) =>
+    value.toLocaleString(undefined, { maximumFractionDigits: 3 });
 
   // The bar runs from a cold room to a hot one.
   const LOW = 5;
@@ -198,7 +221,8 @@
     );
   };
 
-  const housePart = (r) => {
+  // edited: the time of the saved reading that is in the form
+  const housePart = (r, edited, listOpen) => {
     const h = r.house;
     const facts =
       h.heat_loss === undefined
@@ -215,17 +239,43 @@
               r.design_temperature,
             )} °C, with hot water</span></div></div>`;
     if (h.has_meter) return `<h3>Whole house</h3>${facts}`;
-    const last = h.readings.at(-1);
-    const note = last
-      ? `<p class="soft last">Last: ${num(last.value, 1)} m³ on ${new Date(
-          last.time * 1000,
-        ).toLocaleDateString()} <button type="button" class="link">Remove</button></p>`
-      : "";
-    return `<h3>Whole house</h3>${facts}
-      <form><label>Gas meter in m³
-        <input name="value" inputmode="decimal" autocomplete="off" required></label>
-        <button>Save</button></form>${note}
-      <p class="error" role="alert" hidden></p>`;
+    const current = h.readings.find((x) => x.time === edited);
+    const now = localInput(Date.now() / 1000);
+    const form = `<form><label>Gas meter in m³
+        <input name="value" inputmode="decimal" autocomplete="off" required
+          value="${current ? current.value : ""}"></label>
+      <label>Read on
+        <input name="time" type="datetime-local" required
+          value="${current ? localInput(current.time) : now}"></label>
+      <div class="buttons"><button>${
+        current ? "Save change" : "Save"
+      }</button>${
+        current
+          ? `<button type="button" class="link cancel">Cancel</button>
+            <button type="button" class="link remove">Remove</button>`
+          : ""
+      }</div></form>`;
+    const list = [...h.readings]
+      .reverse()
+      .map(
+        (x) => `<li><button type="button" class="link edit" data-time="${
+          x.time
+        }"
+          aria-label="Change ${reading(x.value)} m³ on ${dateText(x.time)}"
+          ><span>${dateText(x.time)}</span><span>${reading(
+            x.value,
+          )} m³</span></button></li>`,
+      )
+      .join("");
+    return `<h3>Whole house</h3>${facts}${form}
+      <p class="error" role="alert" hidden></p>${
+        list &&
+        `<details ${listOpen ? "open" : ""}><summary>${plural(
+          h.readings.length,
+          "reading",
+        )}, last on ${dateText(h.readings.at(-1).time)}</summary>
+        <p class="soft">Tap a reading to change it.</p><ul>${list}</ul></details>`
+      }`;
   };
 
   class HouseFingerprintCard extends HTMLElement {
@@ -291,8 +341,9 @@
         });
         this._report = answer.response;
         // A person who types a reading or moves the slider is not disturbed.
-        const typing = this.shadowRoot.activeElement?.name === "value";
-        if (!typing && !this._sliding) this._draw();
+        const editing = this._dirty || this._edited !== undefined;
+        const inForm = this.shadowRoot.activeElement?.closest("form");
+        if (!editing && !inForm && !this._sliding) this._draw();
       } catch (error) {
         if (this._report) return;
         this._message(error.message || "No answer");
@@ -352,7 +403,7 @@
         ${
           this._config.show_house === false
             ? ""
-            : `<section>${housePart(r)}</section>`
+            : `<section>${housePart(r, this._edited, this._listOpen)}</section>`
         }
       </ha-card>`;
       this._drawRooms();
@@ -365,16 +416,44 @@
       });
       slider?.addEventListener("change", () => (this._sliding = false));
       if (onSlider) slider?.focus();
-      root.querySelector(".link")?.addEventListener("click", () => {
-        const { time } = r.house.readings.at(-1);
+      this._bindReadings(root);
+    }
+
+    _bindReadings(root) {
+      const form = root.querySelector("form");
+      if (!form) return;
+      // What a person has typed stays until it is saved or cancelled.
+      this._dirty = false;
+      form.addEventListener("input", () => (this._dirty = true));
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        this._save(form);
+      });
+      const edit = (time) => {
+        this._edited = time;
+        this._draw();
+        const next = this.shadowRoot.querySelector("form");
+        next.scrollIntoView?.({ block: "nearest" });
+        if (time !== undefined) next.elements.value.focus();
+      };
+      root.querySelector("details")?.addEventListener("toggle", (event) => {
+        this._listOpen = event.target.open;
+      });
+      root
+        .querySelectorAll(".edit")
+        .forEach((b) =>
+          b.addEventListener("click", () => edit(Number(b.dataset.time))),
+        );
+      root.querySelector(".cancel")?.addEventListener("click", () => edit());
+      root.querySelector(".remove")?.addEventListener("click", () => {
         this._act("remove_meter_reading", {
-          time: new Date(time * 1000).toISOString(),
+          time: this._iso(this._edited * 1000),
         });
       });
-      root.querySelector("form")?.addEventListener("submit", (event) => {
-        event.preventDefault();
-        this._save(event.target);
-      });
+    }
+
+    _iso(time) {
+      return new Date(time).toISOString();
     }
 
     _drawRooms() {
@@ -387,14 +466,17 @@
     }
 
     async _save(form) {
-      const input = form.elements.value;
-      const text = input.value.trim().replace(",", ".");
+      const { value, time } = form.elements;
+      const text = value.value.trim().replace(",", ".");
       if (!/^\d+(\.\d+)?$/.test(text))
         return this._fail("Type a number like 5123.4");
-      if (await this._act("add_meter_reading", { value: Number(text) })) {
-        input.blur();
-        this._draw();
-      }
+      const data = { value: Number(text) };
+      // Left as it was, the time is now, also if the card was open for hours.
+      if (time.value !== time.defaultValue || this._edited !== undefined)
+        data.time = this._iso(time.value);
+      if (this._edited !== undefined)
+        data.replaces = this._iso(this._edited * 1000);
+      await this._act("add_meter_reading", data);
     }
 
     async _act(action, data) {
@@ -403,10 +485,12 @@
         await this._hass.callService(DOMAIN, action, data, undefined, false);
       } catch (error) {
         this._fail(error.message || String(error));
-        return false;
+        return;
       }
+      this._edited = undefined;
+      this._dirty = false;
+      this.shadowRoot.activeElement?.blur();
       await this._load();
-      return true;
     }
 
     _fail(text) {

@@ -15,6 +15,10 @@ add_meter_reading:
       example: "2026-12-24 09:00:00"
       selector:
         datetime:
+    replaces:
+      example: "2026-12-23 09:00:00"
+      selector:
+        datetime:
 
 remove_meter_reading:
   fields:
