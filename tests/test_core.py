@@ -288,3 +288,20 @@ def test_house_needs_cold_and_mild_days():
     flat = dict.fromkeys(weather(DEC, 60, 1), 3.0)
     periods = meter_days(daily(heat_by_day(flat, 270)), flat, TZ)
     assert fit_house(periods, DESIGN) is None
+
+
+def test_a_reading_from_last_winter_does_not_spoil_the_line():
+    """Weekly readings, and one old reading from before the summer."""
+    summer = weather(date(2026, 3, 1), 275, 14)
+    winter = weather(DEC, 100, 3)
+    outdoor = summer | winter
+    heat = heat_by_day(outdoor, 270)
+    total, readings = 0.0, {}
+    for i, (hour, kwh) in enumerate(heat.items()):
+        if i == 0 or (hour in winter and (hour - stamp(DEC)) % (7 * 24 * HOUR) == 0):
+            readings[hour] = 5000 + total / 9.5
+        total += kwh
+    periods = reading_periods(readings, 9.5, outdoor, TZ)
+    assert len(periods) == 14
+    assert max(p.days for p in periods) == 7
+    assert fit_house(periods, DESIGN).heat_loss == pytest.approx(270, rel=0.1)
