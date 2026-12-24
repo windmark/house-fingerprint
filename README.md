@@ -41,9 +41,14 @@ Download **House Fingerprint** and restart Home Assistant.
 
 Or go to **Settings → Devices & services → Add integration** and select **House Fingerprint**.
 
-1. Select your thermometers. Each one becomes a room with the name of its area.
-2. If you have no flow temperature sensor, select **Add heating curve**. Add one for each setting that you used, with the day you set it. Past nights then count too.
-3. Add the card **House Fingerprint** to a dashboard.
+1. **Your rooms.** The best thermometer of each area is already selected, and the outdoor ones are recognized. Clear the rooms that you do not heat.
+2. **Your heating water.** Enter the heating curve that is set at your controller, or select a flow temperature sensor. Past nights then count too.
+
+The target temperature of each room starts at the temperature that the room usually has in winter. A heating demand sensor of the room is found too. You can change both in the settings of the room.
+
+Did you change the heating curve before? Add the older settings with **Add heating curve**, with the day you set each one.
+
+Then add the card **House Fingerprint** to a dashboard.
 
 ## Use
 
@@ -51,7 +56,7 @@ Or go to **Settings → Devices & services → Add integration** and select **Ho
 
 A room needs 10 good nights. A night is good if it is cold, the heating is on and the room temperature is steady.
 
-Set the target temperature of each room. A room that you keep cool on purpose must not set the flow temperature of the whole house.
+Check the target temperature of each room. A room that you keep cool on purpose must not set the flow temperature of the whole house.
 
 Open the valves of the rooms that you want to measure. A closed valve looks like a small radiator.
 

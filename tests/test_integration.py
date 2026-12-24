@@ -6,10 +6,10 @@ import json
 from datetime import date, timedelta
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
+from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import (
@@ -30,6 +30,7 @@ RETURN = "sensor.return_temperature"
 STUDY = "sensor.study_temperature"
 BATH = "sensor.bath_temperature"
 METER = "sensor.gas"
+HOUSE_SENSOR = "sensor.house_fingerprint"
 
 
 def subentry(kind, title, **data):
@@ -119,7 +120,9 @@ async def test_results_from_a_curve(recorded):
     assert recorded.states.get("sensor.house_fingerprint_limiting_room").state == (
         "Study"
     )
-    own = recorded.states.get("sensor.bathroom_needed_flow_temperature")
+    own = recorded.states.get(
+        "sensor.house_fingerprint_bathroom_needed_flow_temperature"
+    )
     assert float(own.state) == pytest.approx(best["needed_flow"], abs=0.1)
 
 
@@ -314,31 +317,6 @@ async def test_it_refreshes_after_the_night(recorded, freezer):
     assert entry.runtime_data.data is not before
 
 
-async def test_setup_makes_a_room_for_each_thermometer(home):
-    area = ar.async_get(home).async_create("Guest room")
-    entity = er.async_get(home).async_get_or_create(
-        "sensor", "test", "guest", suggested_object_id="guest_temperature"
-    )
-    er.async_get(home).async_update_entity(entity.entity_id, area_id=area.id)
-    home.states.async_set(STUDY, "20", {"friendly_name": "Study thermometer"})
-
-    flow = await home.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
-    assert flow["type"] is FlowResultType.FORM
-    done = await home.config_entries.flow.async_configure(
-        flow["flow_id"],
-        {"outdoor_sensors": [OUT], "rooms": [entity.entity_id, STUDY]},
-    )
-    assert done["type"] is FlowResultType.CREATE_ENTRY
-    await home.async_block_till_done(wait_background_tasks=True)
-    entry = done["result"]
-    assert entry.state is ConfigEntryState.LOADED
-    assert [s.title for s in entry.subentries.values()] == [
-        "Guest room",
-        "Study thermometer",
-    ]
-    assert entry.options["design_temperature"] == -14.0
-
-
 async def add_subentry(hass, entry, kind, data):
     flow = await hass.config_entries.subentries.async_init(
         (entry.entry_id, kind), context={"source": "user"}
@@ -385,6 +363,25 @@ async def test_changing_a_room(recorded):
     report = await results(recorded)
     assert report["limiting_room"] == "Library"
     assert report["needed_flow"] < before
+
+
+async def test_one_device_and_a_removed_room_leaves_nothing(recorded):
+    entry = await set_up(recorded, study(), BATHROOM, curve())
+    devices, entities = dr.async_get(recorded), er.async_get(recorded)
+    room_id = next(i for i, s in entry.subentries.items() if s.title == "Study")
+    # As version 0.2 had it
+    old = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, room_id)}, name="Study"
+    )
+    assert len(er.async_entries_for_config_entry(entities, entry.entry_id)) == 6
+    recorded.config_entries.async_remove_subentry(entry, room_id)
+    await recorded.async_block_till_done(wait_background_tasks=True)
+    left = er.async_entries_for_config_entry(entities, entry.entry_id)
+    assert len(left) == 5
+    assert not [e for e in left if "study" in e.entity_id]
+    assert devices.async_get(old.id) is None
+    (device,) = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    assert {e.device_id for e in left} == {device.id}
 
 
 async def test_options_and_removal(recorded, hass_storage):

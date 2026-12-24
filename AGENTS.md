@@ -28,6 +28,7 @@ All paths are in `custom_components/house_fingerprint/`, except the tests.
 | `core.py`                            | The method. Plain Python with no Home Assistant import         |
 | `coordinator.py`                     | Reads the recorder and makes one report                        |
 | `config_flow.py`                     | Settings, and subentries for rooms, heating curves and changes |
+| `discovery.py`                       | Finds the thermometers and settings for the setup              |
 | `sensor.py`                          | Sensors from the report                                        |
 | `services.py`                        | Actions: results and meter readings                            |
 | `frontend/house-fingerprint-card.js` | The card. No build step                                        |

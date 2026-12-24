@@ -16,10 +16,7 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.const import CONF_NAME, Platform
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
+from homeassistant.core import callback
 from homeassistant.helpers import selector as sel
 
 from .const import (
@@ -31,6 +28,7 @@ from .const import (
     CONF_FLOW,
     CONF_GAS_FACTOR,
     CONF_METERS,
+    CONF_MORE_ROOMS,
     CONF_NEW_HEATING,
     CONF_OFFSET,
     CONF_OUTDOOR,
@@ -41,6 +39,7 @@ from .const import (
     CONF_TARGET,
     CONF_TEMPERATURE,
     DEFAULT_DESIGN,
+    DEFAULT_DESIGN_FLOW,
     DEFAULT_GAS_FACTOR,
     DEFAULT_SPREAD,
     DEFAULT_TARGET,
@@ -48,6 +47,14 @@ from .const import (
     SUBENTRY_CHANGE,
     SUBENTRY_CURVE,
     SUBENTRY_ROOM,
+)
+from .discovery import (
+    FLOW,
+    RETURN,
+    Thermometer,
+    describe_rooms,
+    find_thermometers,
+    find_water,
 )
 
 
@@ -87,9 +94,44 @@ HOUSE = {
         1, 15, 0.1, "kWh/m³"
     ),
 }
-SETUP_SCHEMA = vol.Schema(
-    {**HOUSE, vol.Required(CONF_ROOMS): _sensors("temperature", multiple=True)}
-)
+CURVE = {
+    vol.Required(CONF_DESIGN_FLOW, default=DEFAULT_DESIGN_FLOW): _number(
+        25, 90, 0.5, "°C"
+    ),
+    vol.Required(CONF_START): sel.DateSelector(),
+    vol.Required(CONF_SPREAD, default=DEFAULT_SPREAD): _number(0, 30, 0.5, "K"),
+}
+
+
+def _setup_schema(found: list[Thermometer]) -> vol.Schema:
+    """The rooms and the outside, filled in as far as they can be found."""
+    rooms = [t for t in found if not t.outdoor]
+    outdoor = [t.entity_id for t in found if t.outdoor and t.celsius is not None]
+    outdoor_key = (
+        vol.Required(CONF_OUTDOOR, default=outdoor)
+        if outdoor
+        else vol.Required(CONF_OUTDOOR)
+    )
+    fields: dict[vol.Marker, Any] = {}
+    if rooms:
+        fields[
+            vol.Required(CONF_ROOMS, default=[t.entity_id for t in rooms if t.heated])
+        ] = sel.SelectSelector(
+            sel.SelectSelectorConfig(
+                options=[
+                    sel.SelectOptionDict(value=t.entity_id, label=t.label)
+                    for t in rooms
+                ],
+                multiple=True,
+                mode=sel.SelectSelectorMode.LIST,
+            )
+        )
+    fields[vol.Optional(CONF_MORE_ROOMS)] = _sensors("temperature", multiple=True)
+    fields[outdoor_key] = HOUSE[CONF_OUTDOOR]
+    fields[vol.Required(CONF_DESIGN, default=DEFAULT_DESIGN)] = HOUSE[CONF_DESIGN]
+    return vol.Schema(fields)
+
+
 ROOM_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_NAME): sel.TextSelector(),
@@ -101,13 +143,12 @@ ROOM_SCHEMA = vol.Schema(
     }
 )
 CURVE_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_START): sel.DateSelector(),
-        vol.Required(CONF_DESIGN_FLOW): _number(25, 90, 0.5, "°C"),
-        vol.Required(CONF_OFFSET, default=0): _number(-20, 20, 0.5, "K"),
-        vol.Required(CONF_SPREAD, default=DEFAULT_SPREAD): _number(0, 30, 0.5, "K"),
-    }
+    {**CURVE, vol.Required(CONF_OFFSET, default=0): _number(-20, 20, 0.5, "K")}
 )
+
+
+def _curve_title(data: Mapping[str, Any]) -> str:
+    return f"{data[CONF_DESIGN_FLOW]:g} °C from {data[CONF_START]}"
 
 
 def _change_schema(entry: ConfigEntry) -> vol.Schema:
@@ -129,40 +170,96 @@ def _change_schema(entry: ConfigEntry) -> vol.Schema:
     )
 
 
-def _room_name(hass: HomeAssistant, entity_id: str) -> str:
-    """The area of a thermometer, or else its own name."""
-    if entity := er.async_get(hass).async_get(entity_id):
-        device = entity.device_id and dr.async_get(hass).async_get(entity.device_id)
-        area_id = entity.area_id or (device.area_id if device else None)
-        if area_id and (area := ar.async_get(hass).async_get_area(area_id)):
-            return area.name
-    state = hass.states.get(entity_id)
-    return state.name if state else entity_id
+def _subentry(kind: str, title: str, data: dict[str, Any]) -> ConfigSubentryData:
+    return ConfigSubentryData(
+        subentry_type=kind, title=title, unique_id=None, data=data
+    )
 
 
 class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
+    """The rooms first, then the heating water."""
+
     VERSION = 1
+
+    def __init__(self) -> None:
+        self._house: dict[str, Any] = {}
+        self._rooms: list[str] = []
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        errors = {}
+        if user_input is not None:
+            rooms = user_input.pop(CONF_ROOMS, []) + user_input.pop(CONF_MORE_ROOMS, [])
+            self._rooms = list(dict.fromkeys(rooms))
+            self._house = user_input | {CONF_GAS_FACTOR: DEFAULT_GAS_FACTOR}
+            if not self._rooms:
+                errors["base"] = "no_rooms"
+            elif not user_input[CONF_OUTDOOR]:
+                errors[CONF_OUTDOOR] = "no_outdoor"
+            else:
+                return await self.async_step_water()
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_setup_schema(find_thermometers(self.hass)),
+            errors=errors,
+        )
+
+    async def async_step_water(
+        self,
+        _user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="water", menu_options=["curve", "sensors", "later"]
+        )
+
+    async def async_step_curve(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if user_input is None:
-            return self.async_show_form(step_id="user", data_schema=SETUP_SCHEMA)
-        rooms = [
-            ConfigSubentryData(
-                subentry_type=SUBENTRY_ROOM,
-                title=(name := _room_name(self.hass, entity_id)),
-                unique_id=None,
-                data={
-                    CONF_NAME: name,
-                    CONF_TEMPERATURE: entity_id,
-                    CONF_TARGET: DEFAULT_TARGET,
-                },
+            return self.async_show_form(step_id="curve", data_schema=vol.Schema(CURVE))
+        curve = user_input | {CONF_OFFSET: 0.0}
+        return await self._finish(_subentry(SUBENTRY_CURVE, _curve_title(curve), curve))
+
+    async def async_step_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if user_input is None:
+            schema = vol.Schema(
+                {
+                    vol.Required(CONF_FLOW): HOUSE[CONF_FLOW],
+                    vol.Optional(CONF_RETURN): HOUSE[CONF_RETURN],
+                }
             )
-            for entity_id in user_input.pop(CONF_ROOMS)
-        ]
+            found = {
+                CONF_FLOW: find_water(self.hass, FLOW),
+                CONF_RETURN: find_water(self.hass, RETURN),
+            }
+            return self.async_show_form(
+                step_id="sensors",
+                data_schema=self.add_suggested_values_to_schema(
+                    schema, {k: v for k, v in found.items() if v}
+                ),
+            )
+        self._house |= user_input
+        return await self._finish()
+
+    async def async_step_later(
+        self,
+        _user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        return await self._finish()
+
+    async def _finish(self, *more: ConfigSubentryData) -> ConfigFlowResult:
+        rooms = await describe_rooms(self.hass, self._rooms, self._house[CONF_OUTDOOR])
         return self.async_create_entry(
-            title="House Fingerprint", data={}, options=user_input, subentries=rooms
+            title="House Fingerprint",
+            data={},
+            options=self._house,
+            subentries=[
+                *(_subentry(SUBENTRY_ROOM, r[CONF_NAME], r) for r in rooms),
+                *more,
+            ],
         )
 
     @staticmethod
@@ -248,8 +345,27 @@ class _SubentryFlow(ConfigSubentryFlow):
 
 
 class RoomFlow(_SubentryFlow):
+    """Adding a room takes its thermometer. The rest is found, and can be changed."""
+
     def _schema(self) -> vol.Schema:
         return ROOM_SCHEMA
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        if user_input is None:
+            return self.async_show_form(
+                step_id="user",
+                data_schema=vol.Schema(
+                    {vol.Required(CONF_TEMPERATURE): _sensors("temperature")}
+                ),
+            )
+        (room,) = await describe_rooms(
+            self.hass,
+            [user_input[CONF_TEMPERATURE]],
+            self._get_entry().options[CONF_OUTDOOR],
+        )
+        return self.async_create_entry(title=room[CONF_NAME], data=room)
 
 
 class CurveFlow(_SubentryFlow):
@@ -257,7 +373,7 @@ class CurveFlow(_SubentryFlow):
         return CURVE_SCHEMA
 
     def _title(self, data: Mapping[str, Any]) -> str:
-        return f"{data[CONF_DESIGN_FLOW]:g} °C from {data[CONF_START]}"
+        return _curve_title(data)
 
 
 class ChangeFlow(_SubentryFlow):

@@ -13,6 +13,7 @@ CONF_DESIGN = "design_temperature"
 CONF_METERS = "heat_meters"
 CONF_GAS_FACTOR = "gas_factor"
 CONF_ROOMS = "rooms"
+CONF_MORE_ROOMS = "more_rooms"
 
 CONF_TEMPERATURE = "temperature_sensor"
 CONF_DEMAND = "demand_sensor"
@@ -29,6 +30,7 @@ CONF_NEW_HEATING = "new_heating"
 
 DEFAULT_DESIGN = -14.0
 DEFAULT_TARGET = 20.0
+DEFAULT_DESIGN_FLOW = 55.0
 DEFAULT_SPREAD = 5.0
 # 1 m³ of gas holds about 10.3 kWh. A condensing boiler delivers about 92 % of it.
 DEFAULT_GAS_FACTOR = 9.5
