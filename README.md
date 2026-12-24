@@ -71,7 +71,7 @@ The heat loss in W/K is the best proof for windows and insulation, because radia
 
 The action `house_fingerprint.get_results` returns everything as one answer, for example for a weekly review by an agent.
 
-If you also use [Solar Energy Insights](https://github.com/windmark/ha-solar-energy-insights), its Scenario lab starts from the measured heat loss and flow temperature.
+If you also use [Solar Energy Insights](https://github.com/windmark/ha-solar-energy-insights), its Scenario lab starts from the measured flow temperature. The heat loss is not the same number: the Scenario lab subtracts free heat from it, this integration does not.
 
 ## How it works
 
