@@ -37,12 +37,33 @@ WINDOWS = Change("New windows", date(2027, 5, 3), date(2027, 5, 20))
 
 
 def nights_of(
-    start=DEC, days=60, mean=1.0, *, seed=1, sensor=True, curve=CURVE, **house
+    start=DEC,
+    days=60,
+    mean=1.0,
+    *,
+    seed=1,
+    sensor=True,
+    back=False,
+    curve=CURVE,
+    entered=None,
+    half_spread=2.5,
+    **house,
 ):
+    """Nights with a flow sensor, also with a return sensor, or with the curve
+    that was entered."""
     outdoor = weather(start, days, mean, seed)
     flow = flows(outdoor, curve)
-    indoor = room(outdoor, flow, **house)
-    return room_nights(indoor, outdoor, flow if sensor else {}, {}, [curve], DESIGN, TZ)
+    indoor = room(outdoor, flow, half_spread=half_spread, **house)
+    return room_nights(
+        indoor,
+        outdoor,
+        flow if sensor else {},
+        {h: f - 2 * half_spread for h, f in flow.items()} if back else {},
+        {},
+        [entered or curve],
+        DESIGN,
+        TZ,
+    )
 
 
 def test_curve_meets_its_end_points():
@@ -91,7 +112,7 @@ def test_nothing_changed_is_not_clear():
         (result,) = compare_room(by_phase(nights, [WINDOWS]), [WINDOWS], 20, DESIGN)
         clear += result.clear
         assert abs(result.heat_loss) < 0.05
-    assert clear <= 3
+    assert clear <= 1
 
 
 @pytest.mark.parametrize("cooler", (50.0, 45.0))
@@ -121,11 +142,15 @@ def test_a_mild_and_a_cold_winter_are_not_compared():
     assert [r.heat_loss for r in results] == [None]
 
 
-def test_a_curve_is_not_compared_with_a_sensor():
-    nights = nights_of(sensor=False) + nights_of(NEXT_DEC, seed=9)
-    (result,) = compare_room(by_phase(nights, [WINDOWS]), [WINDOWS], 20, DESIGN)
-    assert result.heat_loss is None
-    assert not result.clear
+def test_a_curve_is_compared_with_a_sensor_only_with_a_larger_error():
+    after = nights_of(NEXT_DEC, seed=9)
+    (mixed,) = compare_room(
+        by_phase(nights_of(sensor=False) + after, [WINDOWS]), [WINDOWS], 20, DESIGN
+    )
+    (same,) = compare_room(
+        by_phase(nights_of() + after, [WINDOWS]), [WINDOWS], 20, DESIGN
+    )
+    assert mixed.error > 3 * same.error
 
 
 def test_two_changes_in_one_spring_are_shown_together():
@@ -154,6 +179,7 @@ class TestNights:
             {h: indoor + drift * i / 5 for i, h in enumerate(self.hours)},
             dict.fromkeys(self.hours[: more.pop("n", 6)], outdoor),
             dict.fromkeys(self.hours, flow) if flow else {},
+            more.pop("back", {}),
             more.pop("demand", {}),
             more.pop("curves", []),
             DESIGN,
@@ -162,7 +188,11 @@ class TestNights:
 
     def test_a_steady_night_counts(self):
         (night,) = self.one()
-        assert night == Night(date(2026, 12, 5), 20.0, 0.0, 42.5, "sensor")
+        assert night == Night(date(2026, 12, 5), 20.0, 0.0, 42.5, "flow")
+
+    def test_a_return_sensor_gives_the_mean(self):
+        (night,) = self.one(back=dict.fromkeys(self.hours, 37.0))
+        assert (night.water, night.source, night.half_spread) == (41.0, "both", 4.0)
 
     @pytest.mark.parametrize(
         "case",
@@ -202,7 +232,7 @@ def test_similar_nights_widen_the_error():
     first, second = (
         fit_room(
             [
-                Night(date.fromordinal(740000 + i), 20.0, 0.0, w, "sensor")
+                Night(date.fromordinal(740000 + i), 20.0, 0.0, w, "flow")
                 for i, w in enumerate(series)
             ]
         )
@@ -211,11 +241,11 @@ def test_similar_nights_widen_the_error():
     assert first.error > 2 * second.error
 
 
-def daily(heat):
+def daily(heat, kind="heat"):
     days = defaultdict(float)
     for hour, kwh in heat.items():
         days[datetime.fromtimestamp(hour, TZ).date()] += kwh
-    return days
+    return {day: (kwh, kind) for day, kwh in days.items()}
 
 
 @pytest.mark.parametrize("loss", (180.0, 270.0))

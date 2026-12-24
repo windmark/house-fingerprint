@@ -7,22 +7,28 @@ Temperatures are in °C, times are Unix seconds, energy is in kWh of heat.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, tzinfo
-from itertools import pairwise
-from math import sqrt
+from datetime import date, datetime, timedelta, tzinfo
+from itertools import pairwise, product
+from math import hypot, sqrt
 from statistics import fmean, median, stdev
 from typing import Literal
 
 type Hourly = Mapping[int, float]
-type Source = Literal["sensor", "curve"]
+# Where the water temperature comes from: flow and return sensors, a flow sensor
+# with an assumed spread, or the heating curve that was entered.
+type Source = Literal["both", "flow", "curve"]
+type Kind = Literal["heat", "gas"]
 
 HOUR = 3600
 # Radiator output grows with (water − room) to this power (EN 442).
 EXPONENT = 1.3
 # Half of a usual 5 K spread between flow and return.
 HALF_SPREAD = 2.5
+# How far off the mean water temperature can be, in K. It cancels between two
+# phases with the same source and the same heating.
+WATER_ERROR: dict[Source, float] = {"both": 0.5, "flow": 2.0, "curve": 2.5}
 CURVE_FOOT = 20.0
 # What people, devices and stored sun add, as K of indoor over outdoor.
 FREE_HEAT = 2.0
@@ -41,6 +47,10 @@ MIN_PERIODS = 6
 MIN_SPREAD = 5.0
 
 Z95 = 1.96
+# A night is at least this similar to the one before it.
+MIN_SIMILAR = 0.3
+# How far off the heat from 1 m³ of gas can be, as a share.
+GAS_ERROR = 0.15
 # How much the ratio can drift for each K outside that no night has measured.
 DRIFT_PER_K = 0.01
 # Free heat is only roughly known. This part of a difference in radiator output
@@ -56,6 +66,7 @@ class Curve:
     start: date
     design_flow: float
     offset: float = 0.0
+    spread: float = 2 * HALF_SPREAD
 
 
 @dataclass(frozen=True)
@@ -65,6 +76,8 @@ class Change:
     name: str
     start: date
     end: date
+    # A new heat source, or another water flow
+    new_heating: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,8 +85,10 @@ class Night:
     day: date
     indoor: float
     outdoor: float
+    # Mean of flow and return
     water: float
     source: Source
+    half_spread: float = HALF_SPREAD
 
     @property
     def start(self) -> date:
@@ -103,6 +118,9 @@ class RoomFit:
     coldest: float
     mildest: float
     source: Source
+    half_spread: float
+    # The water error, as a share of the ratio
+    water_error: float
 
 
 @dataclass(frozen=True)
@@ -114,6 +132,7 @@ class Period:
     outdoor: float
     kw: float
     days: float
+    kind: Kind
 
 
 @dataclass(frozen=True)
@@ -136,7 +155,7 @@ class Comparison:
     before: int
     after: int
     # Change of the heat loss as a share, −0.2 for 20 % less, and its 95 % error.
-    # None while the phases share no weather or no source of the flow temperature.
+    # None while the phases share too little weather.
     heat_loss: float | None = None
     error: float | None = None
     # Needed flow temperature, for rooms only.
@@ -167,6 +186,7 @@ def room_nights(
     indoor: Hourly,
     outdoor: Hourly,
     flow: Hourly,
+    back: Hourly,
     demand: Hourly,
     curves: Sequence[Curve],
     design: float,
@@ -193,17 +213,20 @@ def room_nights(
         if asked and fmean(asked) < MIN_DEMAND:
             continue
 
+        source: Source
         measured = [flow[h] for h in hours if h in flow]
+        halves = [(flow[h] - back[h]) / 2 for h in hours if h in flow and h in back]
         curve = next((c for c in reversed(curves) if c.start < day), None)
-        if len(measured) >= MIN_HOURS:
-            source: Source = "sensor"
-            water = median(measured) - HALF_SPREAD
+        if len(halves) >= MIN_HOURS:
+            source, water, half = "both", median(measured), max(0.0, median(halves))
+        elif len(measured) >= MIN_HOURS:
+            source, water, half = "flow", median(measured), HALF_SPREAD
         elif curve:
-            source = "curve"
-            water = curve_flow(outside, curve, design) - HALF_SPREAD
+            source, half = "curve", curve.spread / 2
+            water = curve_flow(outside, curve, design)
         else:
             continue
-        night = Night(day, fmean(room), outside, water, source)
+        night = Night(day, fmean(room), outside, water - half, source, half)
         if (
             night.indoor - night.outdoor >= MIN_LIFT
             and night.water - night.indoor >= MIN_WATER_LIFT
@@ -212,60 +235,87 @@ def room_nights(
     return nights
 
 
-def _independent(values: Sequence[float]) -> float:
+def _independent(values: Sequence[float], least: float = 0.0) -> float:
     """How many independent values a series is worth, given that each one is
     similar to the one before it."""
     mean = fmean(values)
     total = sum((v - mean) ** 2 for v in values)
-    if not total:
-        return len(values)
-    rho = sum((a - mean) * (b - mean) for a, b in pairwise(values)) / total
-    rho = min(max(rho, 0.0), 0.9)
+    rho = (
+        sum((a - mean) * (b - mean) for a, b in pairwise(values)) / total
+        if total
+        else 0.0
+    )
+    rho = min(max(rho, least), 0.9)
     return max(2.0, len(values) * (1 - rho) / (1 + rho))
+
+
+def _t95(freedom: float) -> float:
+    """Student's t for 95 %, from its expansion around the normal value."""
+    z = Z95
+    return (
+        z
+        + (z**3 + z) / (4 * freedom)
+        + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * freedom**2)
+    )
 
 
 def fit_room(nights: Sequence[Night]) -> RoomFit | None:
     """The room's ratio, from nights with the same source."""
     if len(nights) < MIN_NIGHTS:
         return None
-    ratios = [n.ratio for n in sorted(nights, key=lambda n: n.day)]
+    nights = sorted(nights, key=lambda n: n.day)
+    ratios = [n.ratio for n in nights]
     middle = median(ratios)
+    worth = _independent(ratios, MIN_SIMILAR)
     # 1.253: the median of a normal sample scatters that much more than its mean.
-    error = Z95 * 1.253 * stdev(ratios) / sqrt(_independent(ratios)) / middle
+    error = _t95(worth - 1) * 1.253 * stdev(ratios) / sqrt(worth) / middle
+    source = nights[0].source
+    lift = median(n.water - n.indoor for n in nights)
     return RoomFit(
         middle,
         error,
         len(nights),
         min(n.outdoor for n in nights),
         max(n.outdoor for n in nights),
-        nights[0].source,
+        source,
+        median(n.half_spread for n in nights),
+        EXPONENT * WATER_ERROR[source] / lift,
     )
+
+
+def by_source(nights: Sequence[Night]) -> list[list[Night]]:
+    """The nights of each source, the best source first."""
+    groups = [[n for n in nights if n.source == source] for source in WATER_ERROR]
+    return [group for group in groups if group]
 
 
 def best_fit(nights: Sequence[Night]) -> RoomFit | None:
-    """The fit from the measured flow temperature, or else from the curve."""
-    return fit_room([n for n in nights if n.source == "sensor"]) or fit_room(
-        [n for n in nights if n.source == "curve"]
-    )
+    """The fit from the best source that has enough nights."""
+    return next((fit for g in by_source(nights) if (fit := fit_room(g))), None)
 
 
-def flow_for(ratio: float, target: float, outdoor: float) -> float:
+def flow_for(
+    ratio: float, target: float, outdoor: float, half_spread: float = HALF_SPREAD
+) -> float:
     """The flow temperature that holds a room at its target."""
     lift = _power((target - outdoor - FREE_HEAT) / ratio, 1 / EXPONENT)
-    return target + lift + HALF_SPREAD
+    return target + lift + half_spread
 
 
 def needed_flow(fit: RoomFit, target: float, design: float) -> tuple[float, float]:
     """The flow temperature for the design day, and its error."""
     beyond = max(0.0, fit.coldest - design) * DRIFT_PER_K
-    error = min(0.9, sqrt(fit.error**2 + beyond**2))
-    flow = flow_for(fit.ratio, target, design)
-    return flow, flow_for(fit.ratio * (1 - error), target, design) - flow
+    error = min(0.9, sqrt(fit.error**2 + beyond**2 + fit.water_error**2))
+    flow = flow_for(fit.ratio, target, design, fit.half_spread)
+    worst = flow_for(fit.ratio * (1 - error), target, design, fit.half_spread)
+    return flow, worst - flow
 
 
-def room_at(ratio: float, flow: float, outdoor: float) -> float:
+def room_at(
+    ratio: float, flow: float, outdoor: float, half_spread: float = HALF_SPREAD
+) -> float:
     """The temperature a room gets at a flow temperature."""
-    water = flow - HALF_SPREAD
+    water = flow - half_spread
     low, high = min(outdoor, water), water
     for _ in range(40):
         room = (low + high) / 2
@@ -284,11 +334,8 @@ def phase_of(first: date, last: date, changes: Sequence[Change]) -> int | None:
     return sum(c.end < first for c in changes)
 
 
-def names_between(
-    changes: Sequence[Change], before: int, after: int
-) -> tuple[str, ...]:
-    ordered = sorted(changes, key=lambda c: c.end)
-    return tuple(c.name for c in ordered[before:after])
+def changes_between(changes: Sequence[Change], before: int, after: int) -> list[Change]:
+    return sorted(changes, key=lambda c: c.end)[before:after]
 
 
 def by_phase[T: (Night, Period)](
@@ -313,53 +360,83 @@ def _shared[T: (Night, Period)](
     )
 
 
+def _compare_phases[T: (Night, Period)](
+    phases: Mapping[int, Sequence[T]],
+    ready: Sequence[int],
+    changes: Sequence[Change],
+    compare: Callable[[Sequence[T], Sequence[T], list[Change]], Comparison | None],
+) -> list[Comparison]:
+    """Each phase against the one before it. If the two cannot be compared, for
+    example after a short spring between two changes, against an earlier one."""
+    results: list[Comparison] = []
+    for i, b in enumerate(ready[1:], 1):
+        for a in reversed(ready[:i]):
+            between = changes_between(changes, a, b)
+            if result := compare(phases[a], phases[b], between):
+                names = set(result.changes)
+                results = [
+                    r
+                    for r in results
+                    if r.heat_loss is not None or not names.issuperset(r.changes)
+                ]
+                results.append(result)
+                break
+        else:
+            a = ready[i - 1]
+            names_only = tuple(c.name for c in changes_between(changes, a, b))
+            results.append(Comparison(names_only, len(phases[a]), len(phases[b])))
+    return results
+
+
 def compare_room(
     phases: Mapping[int, Sequence[Night]],
     changes: Sequence[Change],
     target: float,
     design: float,
 ) -> list[Comparison]:
-    """Each phase with enough nights against the one before it."""
-    ready = [p for p, nights in phases.items() if best_fit(nights)]
-    results = []
-    for a, b in pairwise(ready):
-        names = names_between(changes, a, b)
-        result = Comparison(names, len(phases[a]), len(phases[b]))
-        for source in ("sensor", "curve"):
-            old = [n for n in phases[a] if n.source == source]
-            new = [n for n in phases[b] if n.source == source]
-            if not old or not new:
+    def compare(
+        old: Sequence[Night], new: Sequence[Night], between: list[Change]
+    ) -> Comparison | None:
+        new_heating = any(c.new_heating for c in between)
+        best: Comparison | None = None
+        for a, b in product(by_source(old), by_source(new)):
+            a, b = _shared(a, b)
+            before, after = fit_room(a), fit_room(b)
+            if not before or not after:
                 continue
-            old, new = _shared(old, new)
-            before, after = fit_room(old), fit_room(new)
-            if before and after:
-                share = before.ratio / after.ratio
-                outputs = [median(n.output for n in side) for side in (old, new)]
-                bias = BIAS + BIAS_PER_OUTPUT * abs(1 - outputs[1] / outputs[0])
-                result = Comparison(
-                    names,
-                    before.nights,
-                    after.nights,
-                    share - 1,
-                    share * sqrt(before.error**2 + after.error**2 + bias**2),
-                    flow_for(before.ratio, target, design),
-                    flow_for(after.ratio, target, design),
-                )
-                break
-        results.append(result)
-    return results
+            share = before.ratio / after.ratio
+            outputs = [median(n.output for n in side) for side in (a, b)]
+            bias = BIAS + BIAS_PER_OUTPUT * abs(1 - outputs[1] / outputs[0])
+            errors = [before.error, after.error, bias]
+            if new_heating or before.source != after.source:
+                errors += [before.water_error, after.water_error]
+            result = Comparison(
+                tuple(c.name for c in between),
+                before.nights,
+                after.nights,
+                share - 1,
+                share * hypot(*errors),
+                flow_for(before.ratio, target, design, before.half_spread),
+                flow_for(after.ratio, target, design, after.half_spread),
+            )
+            if best is None or (result.error or 0) < (best.error or 0):
+                best = result
+        return best
+
+    ready = [p for p, nights in phases.items() if best_fit(nights)]
+    return _compare_phases(phases, ready, changes, compare)
 
 
 def meter_days(
-    daily: Mapping[date, float], outdoor: Hourly, tz: tzinfo
+    daily: Mapping[date, tuple[float, Kind]], outdoor: Hourly, tz: tzinfo
 ) -> list[Period]:
     """One period for each whole day of a meter sensor."""
     hours: dict[date, list[float]] = defaultdict(list)
     for hour, value in outdoor.items():
         hours[datetime.fromtimestamp(hour, tz).date()].append(value)
     return [
-        Period(day, day, fmean(hours[day]), kwh / 24, 1.0)
-        for day, kwh in sorted(daily.items())
+        Period(day, day, fmean(hours[day]), kwh / 24, 1.0, kind)
+        for day, (kwh, kind) in sorted(daily.items())
         if len(hours[day]) >= 20 and kwh >= 0
     ]
 
@@ -382,10 +459,12 @@ def reading_periods(
             periods.append(
                 Period(
                     datetime.fromtimestamp(start, tz).date(),
-                    datetime.fromtimestamp(end, tz).date(),
+                    # The day of the reading itself belongs to what comes after it.
+                    datetime.fromtimestamp(end, tz).date() - timedelta(days=1),
                     fmean(inside),
                     (readings[end] - readings[start]) * factor / length,
                     length / 24,
+                    "gas",
                 )
             )
         start = end
@@ -411,10 +490,10 @@ def fit_house(periods: Sequence[Period], design: float) -> HouseFit | None:
         return None
     left = [sqrt(p.days) * (p.kw - y - slope * (p.outdoor - x)) for p in cold]
     freedom = max(1.0, _independent(left) - 2)
-    error = sqrt(sum(r * r for r in left) / freedom / sxx)
+    error = _t95(freedom) * sqrt(sum(r * r for r in left) / freedom / sxx)
     return HouseFit(
         -slope * 1000,
-        Z95 * error * 1000,
+        error * 1000,
         y + slope * (design - x),
         len(cold),
         coldest,
@@ -425,21 +504,27 @@ def fit_house(periods: Sequence[Period], design: float) -> HouseFit | None:
 def compare_house(
     phases: Mapping[int, Sequence[Period]], changes: Sequence[Change], design: float
 ) -> list[Comparison]:
-    ready = [p for p, periods in phases.items() if fit_house(periods, design)]
-    results = []
-    for a, b in pairwise(ready):
-        names = names_between(changes, a, b)
-        old, new = _shared(phases[a], phases[b])
+    def compare(
+        old: Sequence[Period], new: Sequence[Period], between: list[Change]
+    ) -> Comparison | None:
+        old, new = _shared(old, new)
         before, after = fit_house(old, design), fit_house(new, design)
         if not before or not after:
-            results.append(Comparison(names, len(phases[a]), len(phases[b])))
-            continue
+            return None
         share = after.heat_loss / before.heat_loss
-        error = share * sqrt(
-            (before.heat_loss_error / before.heat_loss) ** 2
-            + (after.heat_loss_error / after.heat_loss) ** 2
+        errors = [fit.heat_loss_error / fit.heat_loss for fit in (before, after)]
+        kinds = {p.kind for p in (*old, *new)}
+        new_heating = any(c.new_heating for c in between)
+        # The heat from 1 m³ cancels only with the same boiler on both sides.
+        if len(kinds) > 1 or (new_heating and "gas" in kinds):
+            errors.append(GAS_ERROR)
+        return Comparison(
+            tuple(c.name for c in between),
+            before.periods,
+            after.periods,
+            share - 1,
+            share * hypot(*errors),
         )
-        results.append(
-            Comparison(names, before.periods, after.periods, share - 1, error)
-        )
-    return results
+
+    ready = [p for p, periods in phases.items() if fit_house(periods, design)]
+    return _compare_phases(phases, ready, changes, compare)

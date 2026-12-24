@@ -35,7 +35,7 @@ def _coordinator(hass: HomeAssistant) -> FingerprintCoordinator:
 
 
 def _hour(call: ServiceCall) -> int:
-    """The full hour nearest to the reading, as statistics are hourly."""
+    """The full hour before the reading, as statistics are hourly."""
     time = call.data.get(ATTR_TIME)
     now = dt_util.utcnow().timestamp()
     stamp = dt_util.as_utc(time).timestamp() if time else now
@@ -43,7 +43,7 @@ def _hour(call: ServiceCall) -> int:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="future_reading"
         )
-    return round(stamp / 3600) * 3600
+    return int(stamp // 3600) * 3600
 
 
 @callback

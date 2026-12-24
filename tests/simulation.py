@@ -35,6 +35,7 @@ def room(
     radiator: float = 14.0,
     loss: float = 45.0,
     gains: float = 60.0,
+    half_spread: float = 2.5,
     seed: int = 2,
 ) -> dict[int, float]:
     """A room of 2.5 kWh/K with a radiator (W/K^1.3), a heat loss (W/K) and
@@ -43,7 +44,7 @@ def room(
     now, out = 20.0, {}
     for hour, outside in outdoor.items():
         for _ in range(4):
-            water = flow[hour] - 2.5
+            water = flow[hour] - half_spread
             heat = radiator * max(0.0, water - now) ** EXPONENT
             free = gains * rng.uniform(0.5, 1.5)
             now += (heat + free - loss * (now - outside)) / 2500 / 4

@@ -23,6 +23,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector as sel
 
 from .const import (
+    CONF_CHANGED_ROOMS,
     CONF_DEMAND,
     CONF_DESIGN,
     CONF_DESIGN_FLOW,
@@ -30,15 +31,18 @@ from .const import (
     CONF_FLOW,
     CONF_GAS_FACTOR,
     CONF_METERS,
-    CONF_NEW_RADIATORS,
+    CONF_NEW_HEATING,
     CONF_OFFSET,
     CONF_OUTDOOR,
+    CONF_RETURN,
     CONF_ROOMS,
+    CONF_SPREAD,
     CONF_START,
     CONF_TARGET,
     CONF_TEMPERATURE,
     DEFAULT_DESIGN,
     DEFAULT_GAS_FACTOR,
+    DEFAULT_SPREAD,
     DEFAULT_TARGET,
     DOMAIN,
     SUBENTRY_CHANGE,
@@ -77,6 +81,7 @@ HOUSE = {
     vol.Required(CONF_OUTDOOR): _sensors("temperature", multiple=True),
     vol.Required(CONF_DESIGN, default=DEFAULT_DESIGN): _number(-40, 10, 0.1, "°C"),
     vol.Optional(CONF_FLOW): _sensors("temperature"),
+    vol.Optional(CONF_RETURN): _sensors("temperature"),
     vol.Optional(CONF_METERS): _sensors("energy", "gas", multiple=True),
     vol.Required(CONF_GAS_FACTOR, default=DEFAULT_GAS_FACTOR): _number(
         1, 15, 0.1, "kWh/m³"
@@ -100,6 +105,7 @@ CURVE_SCHEMA = vol.Schema(
         vol.Required(CONF_START): sel.DateSelector(),
         vol.Required(CONF_DESIGN_FLOW): _number(25, 90, 0.5, "°C"),
         vol.Required(CONF_OFFSET, default=0): _number(-20, 20, 0.5, "K"),
+        vol.Required(CONF_SPREAD, default=DEFAULT_SPREAD): _number(0, 30, 0.5, "K"),
     }
 )
 
@@ -115,7 +121,8 @@ def _change_schema(entry: ConfigEntry) -> vol.Schema:
             vol.Required(CONF_NAME): sel.TextSelector(),
             vol.Required(CONF_START): sel.DateSelector(),
             vol.Required(CONF_END): sel.DateSelector(),
-            vol.Optional(CONF_NEW_RADIATORS): sel.SelectSelector(
+            vol.Required(CONF_NEW_HEATING, default=False): sel.BooleanSelector(),
+            vol.Optional(CONF_CHANGED_ROOMS): sel.SelectSelector(
                 sel.SelectSelectorConfig(options=rooms, multiple=True)
             ),
         }
