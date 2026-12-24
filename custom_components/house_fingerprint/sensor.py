@@ -14,6 +14,8 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -97,18 +99,33 @@ def _round(value: float | None) -> float | None:
 
 
 async def async_setup_entry(
-    _hass: HomeAssistant,
+    hass: HomeAssistant,
     entry: FingerprintConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(ReportSensor(coordinator, d) for d in HOUSE)
-    for subentry in entry.subentries.values():
-        if subentry.subentry_type == SUBENTRY_ROOM:
-            async_add_entities(
-                [ReportSensor(coordinator, ROOM, subentry.subentry_id)],
-                config_subentry_id=subentry.subentry_id,
-            )
+    sensors = [ReportSensor(coordinator, d) for d in HOUSE] + [
+        ReportSensor(coordinator, ROOM, subentry.subentry_id)
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_ROOM
+    ]
+    _tidy(hass, entry, {sensor.unique_id for sensor in sensors})
+    async_add_entities(sensors)
+
+
+def _tidy(
+    hass: HomeAssistant, entry: FingerprintConfigEntry, current: set[str | None]
+) -> None:
+    """Remove the sensors of removed rooms, and the devices that each room had
+    before version 0.3."""
+    devices = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
+        if (DOMAIN, entry.entry_id) not in device.identifiers:
+            devices.async_remove_device(device.id)
+    entities = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(entities, entry.entry_id):
+        if entity.unique_id not in current:
+            entities.async_remove(entity.entity_id)
 
 
 class ReportSensor(CoordinatorEntity[FingerprintCoordinator], SensorEntity):
@@ -129,17 +146,14 @@ class ReportSensor(CoordinatorEntity[FingerprintCoordinator], SensorEntity):
         entry_id = coordinator.config_entry.entry_id
         self._attr_unique_id = f"{room or entry_id}_{description.key}"
         if room:
-            self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, room)},
-                name=self._part["name"],
-                entry_type=DeviceEntryType.SERVICE,
-            )
-        else:
-            self._attr_device_info = DeviceInfo(
-                identifiers={(DOMAIN, entry_id)},
-                name="House Fingerprint",
-                entry_type=DeviceEntryType.SERVICE,
-            )
+            self._attr_translation_placeholders = {"room": self._part["name"]}
+        # One device: Home Assistant asks for the area of each new device, and
+        # nobody wants to answer that for every room.
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry_id)},
+            name="House Fingerprint",
+            entry_type=DeviceEntryType.SERVICE,
+        )
 
     @property
     def _part(self) -> Report:
