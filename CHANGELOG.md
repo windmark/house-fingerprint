@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.1.0] - 2026-12-24
+
 ### Added
 
 - Needed flow temperature of each room and of the house on the coldest day, from the heat balance of cold nights.
