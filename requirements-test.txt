@@ -1,4 +1,4 @@
-pytest-homeassistant-custom-component==0.13.374
+pytest-homeassistant-custom-component==0.13.375
 pytest-xdist==3.8.0
 # The versions this Home Assistant pins. Newer ones break its test fixtures.
 habluetooth==7.1.2
