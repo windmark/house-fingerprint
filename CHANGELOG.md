@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-24
+
 ### Fixed
 
 - Two gas readings with a summer between them changed the heat loss. Such a period no longer counts.
