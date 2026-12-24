@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- A new card: the present heating curve, what the house needs and one next step. All else opens with a tap.
+- The rooms are on one scale of water temperatures. The bars are gone.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

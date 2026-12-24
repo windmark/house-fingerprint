@@ -55,32 +55,48 @@
     h2 { font-size: 1.15em; font-weight: 500; margin: 0 0 12px; }
     h3 { font-size: 1em; font-weight: 500; margin: 0 0 6px; }
     p { margin: 0; line-height: 1.45; }
-    section + section { margin-top: 18px; padding-top: 16px;
-      border-top: 1px solid var(--divider-color, #ddd); }
-    .note { margin-top: 10px; }
-    .rooms { margin-top: 6px; }
     .soft { color: var(--secondary-text-color, #666); font-size: 0.92em; }
-    .big { font-size: 2.6em; font-weight: 500; line-height: 1.1; margin: 2px 0 4px;
+    .top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .big { font-size: 2.2em; font-weight: 500; line-height: 1.15;
       font-variant-numeric: tabular-nums; }
-    .big small { font-size: 0.42em; font-weight: 400;
+    .big small { font-size: 0.45em; font-weight: 400;
       color: var(--secondary-text-color, #666); }
-    label.slide { display: flex; justify-content: space-between; gap: 12px;
-      align-items: baseline; }
-    output { font-weight: 500; font-size: 1.25em; white-space: nowrap;
-      font-variant-numeric: tabular-nums; }
-    input[type="range"] { width: 100%; height: 32px; margin: 2px 0 6px;
-      accent-color: var(--primary-color, #03a9f4); }
-    .room { display: grid; grid-template-columns: minmax(0, 1fr) auto;
-      gap: 2px 12px; padding: 7px 0; }
-    .room b { font-weight: 500; font-variant-numeric: tabular-nums; }
-    .room .soft { grid-column: 1 / -1; }
-    .bar { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px;
-      background: var(--divider-color, #ddd); }
-    .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px;
-      background: var(--success-color, #43a047); }
-    .cold .bar i { background: var(--warning-color, #ffa600); }
-    .bar u { position: absolute; top: -3px; width: 2px; height: 12px;
-      background: var(--primary-text-color, #222); }
+    summary { display: flex; align-items: center; gap: 8px; cursor: pointer;
+      min-height: 48px; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: ""; flex: none; width: 7px; height: 7px;
+      margin: -4px 4px 0 2px; transform: rotate(45deg);
+      border: solid var(--secondary-text-color, #666); border-width: 0 2px 2px 0; }
+    details[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+    summary > :first-child { flex: 1; }
+    .row { margin: 0; border-top: 1px solid var(--divider-color, #ddd); }
+    .row > div { padding-bottom: 14px; }
+    .tile { margin: 14px 0; padding: 4px 12px; border-radius: 10px;
+      background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent); }
+    .tile b { display: block; font-size: 1.25em; font-weight: 500; }
+    .tile p { padding-bottom: 10px; }
+    .scale { position: relative; margin-top: 4px; }
+    input[type="range"] { display: block; width: calc(100% - 96px + 20px);
+      margin: 0 0 0 86px; height: 32px; accent-color: var(--primary-color, #03a9f4); }
+    .room { display: flex; align-items: center; width: 100%; height: 40px; padding: 0;
+      background: none; color: inherit; text-align: left; border-radius: 4px; }
+    .room > span:first-child { flex: none; width: 96px; padding-right: 6px;
+      box-sizing: border-box; font-size: 0.92em; line-height: 1.15;
+      overflow-wrap: anywhere; }
+    .track { flex: 1; position: relative; height: 40px; }
+    .track::before { content: ""; position: absolute; inset: 20px 0 auto;
+      height: 1px; background: var(--divider-color, #ccc); }
+    .track i { position: absolute; inset: 0 auto; width: 2px; margin-left: -1px;
+      background: var(--primary-color, #03a9f4); }
+    .track b { position: absolute; top: 8px; transform: translateX(-50%);
+      padding: 0 8px; border-radius: 12px; font-size: 0.88em; font-weight: 500;
+      line-height: 24px; color: #fff; background: #2e7d32; white-space: nowrap; }
+    .track b.cold { background: #c62828; }
+    .track b.out { background: #6b6b6b; }
+    .track:has(em)::before { display: none; }
+    .track em { font-style: normal; line-height: 40px; }
+    .more { padding: 2px 0 10px 96px; }
+    .note { margin-top: 10px; }
     ul { list-style: none; margin: 0; padding: 0; }
     li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
     li span:last-child { text-align: right; }
@@ -107,8 +123,6 @@
       text-align: left; }
     .buttons { display: flex; gap: 8px; }
     details { margin-top: 12px; }
-    summary { min-height: 32px; cursor: pointer;
-      color: var(--secondary-text-color, #666); }
     li:has(.edit) { padding: 0; }
     button.edit { display: flex; flex: 1; justify-content: space-between; }
     button.link { min-height: 44px; padding: 0 6px; background: none;
@@ -149,43 +163,63 @@
       useGrouping: false,
     });
 
-  // The bar runs from a cold room to a hot one.
-  const LOW = 5;
-  const HIGH = 25;
-  const share = (t) =>
-    Math.min(100, Math.max(0, ((t - LOW) / (HIGH - LOW)) * 100));
+  const degrees = (t) => `${num(t, t % 1 ? 1 : 0)} °C`;
+  const measured = (room) => room.needed_flow !== undefined;
 
-  const isCold = (room, flow, outdoor) =>
-    roomAt(room.ratio, flow, outdoor, room.half_spread) < room.target - 0.25;
+  // Where the scale of the rooms begins and ends
+  const scaleOf = (r, flow) => {
+    const all = r.rooms.filter(measured).map((x) => x.needed_flow);
+    all.push(flow, r.test.current ?? flow, r.goal_flow ?? flow);
+    return [Math.floor(Math.min(...all)) - 5, Math.ceil(Math.max(...all)) + 4];
+  };
 
-  const roomRow = (room, flow, outdoor) => {
-    if (room.needed_flow === undefined) {
-      return `<div class="room"><span>${esc(room.name)}</span>
-        <span class="soft">${room.nights} of ${room.nights_needed} nights${
-          room.counts ? "" : ". Not counted for the house"
-        }</span>${
-          skipped(room) && `<span class="soft">Skipped: ${skipped(room)}</span>`
-        }</div>`;
-    }
-    const got = roomAt(room.ratio, flow, outdoor, room.half_spread);
-    const cold = isCold(room, flow, outdoor);
-    const factor = radiatorFactor(room, flow, outdoor);
-    const larger =
-      !cold || factor < 1.05 || factor > 5
-        ? ""
-        : `, or a radiator ${num(factor, 1)}\u00a0×\u00a0as strong`;
-    return `<div class="room ${cold ? "cold" : ""}">
-      <span>${esc(room.name)}</span><b>${num(got, 1)} °C</b>
-      <div class="bar"><i style="width:${share(got)}%"></i>
-        <u style="left:${share(room.target)}%"></u></div>
-      <span class="soft">Needs ${room.held_back ? "at most " : ""}${num(
-        room.needed_flow,
-      )} ± ${num(room.needed_flow_error)} °C water for ${num(
-        room.target,
-        room.target % 1 ? 1 : 0,
-      )} °C${larger}${
-        room.outdated ? ". Measured before the last change" : ""
-      }${room.counts ? "" : ". Not counted for the house"}</span></div>`;
+  const roomMore = (room, flow, outdoor) => {
+    const lines = [];
+    if (measured(room)) {
+      const got = roomAt(room.ratio, flow, outdoor, room.half_spread);
+      lines.push(
+        `${num(outdoor)} °C outside, ${num(flow)} °C water: about ${num(
+          got,
+        )} °C inside. You want ${degrees(room.target)}.`,
+        `Needs ${room.held_back ? "at most " : ""}${num(
+          room.needed_flow,
+        )} ± ${num(room.needed_flow_error)} °C water.`,
+      );
+      const factor = radiatorFactor(room, flow, outdoor);
+      if (factor >= 1.05 && factor <= 5)
+        lines.push(`Or a radiator ${num(factor, 1)}\u00a0×\u00a0as strong.`);
+      if (room.held_back)
+        lines.push("Its valve or the water did not follow the heating curve.");
+      if (room.outdated) lines.push("Measured before the last change.");
+    } else if (skipped(room)) lines.push(`Skipped: ${skipped(room)}.`);
+    if (!room.counts) lines.push("Not counted for the house.");
+    return lines.join("<br>");
+  };
+
+  const roomRow = (room, flow, outdoor, [low, high], open) => {
+    const at = (t) => ((t - low) / (high - low)) * 100;
+    const need = Math.round(room.needed_flow);
+    const state = !room.counts ? "out" : need > flow ? "cold" : "";
+    const chip = measured(room)
+      ? `<i style="left:${at(flow)}%"></i><b class="${state}" style="left:${at(
+          need,
+        )}%">${room.held_back ? "≤ " : ""}${need}°</b>`
+      : `<em class="soft">${Math.min(room.nights, room.nights_needed)} of ${
+          room.nights_needed
+        } nights</em>`;
+    const says = measured(room)
+      ? `needs ${need} °C water, ${need > flow ? "too cold" : "warm enough"}`
+      : `${Math.min(room.nights, room.nights_needed)} of ${
+          room.nights_needed
+        } nights`;
+    return `<button type="button" class="room" data-room="${esc(
+      room.id,
+    )}" aria-expanded="${open}" aria-label="${esc(room.name)}: ${says}">
+      <span>${esc(
+        room.name,
+      )}</span><span class="track">${chip}</span></button>${
+        open ? `<p class="soft more">${roomMore(room, flow, outdoor)}</p>` : ""
+      }`;
   };
 
   const percent = (x) =>
@@ -273,7 +307,7 @@
       .join("");
     return (
       html ||
-      `<h3>Before and after</h3><p class="soft">Do you plan new windows or a heat pump?
+      `<p class="soft">Do you plan new windows or a heat pump?
         Add it as a change in the settings of House Fingerprint. The nights before it can only be recorded before the work starts.</p>`
     );
   };
@@ -310,8 +344,7 @@
               h.heat_load_error,
               1,
             )}</span></div></div>${h.outdated ? progress : ""}`;
-    if (h.has_meter && !h.readings.length)
-      return `<h3>Whole house</h3>${facts}`;
+    if (h.has_meter && !h.readings.length) return facts;
     const current = h.readings.find((x) => x.time === edited);
     const now = localInput(Date.now() / 1000);
     const form = `<form><label>Gas meter in m³
@@ -340,7 +373,7 @@
           )} m³</span></button></li>`,
       )
       .join("");
-    return `<h3>Whole house</h3>${facts}${form}
+    return `${facts}${form}
       <p class="error" role="alert" hidden></p>${
         list &&
         `<details class="readings" ${listOpen ? "open" : ""}><summary>${plural(
@@ -351,17 +384,42 @@
       }`;
   };
 
-  // What only a person can do, and a small test with cooler water
-  const nextPart = (r) => {
-    const steps = r.next_steps.map((s) => `<li>${esc(s)}</li>`).join("");
-    return (
-      (r.test.text
-        ? `<section><h3>Heating curve</h3><p>${esc(r.test.text)}</p></section>`
-        : "") +
-      (steps
-        ? `<section><h3>What to do next</h3><ul class="steps">${steps}</ul></section>`
-        : "")
-    );
+  // The one thing to do with the heating curve, in a few words
+  const adviceTile = (r, open) => {
+    const t = r.test;
+    const now = `${num(t.current ?? 0)}°`;
+    const got = `${num(t.temperature ?? 0, 1)}°`;
+    const [title, line] = t.text
+      ? {
+          lower: [`Try ${num(t.flow)}°`, `${t.room}: about ${got} at night`],
+          raise: [
+            `Raise to ${num(t.flow)}°`,
+            `${t.room} has ${got}, you want ${num(
+              t.target,
+              t.target % 1 ? 1 : 0,
+            )}°`,
+          ],
+          limit: [`Stay at ${now}`, `${t.room} is at its limit`],
+          goal: [`Stay at ${now}`, "Your goal is reached"],
+          mild: [`Stay at ${now}`, "Too mild outside to test"],
+          wait: [
+            t.current ? `Stay at ${now}` : "Leave the curve",
+            `${t.nights} of 3 nights measured`,
+          ],
+        }[t.advice]
+      : [
+          { no_water: "Water unknown", no_data: "Sensor silent" }[r.status] ??
+            "Measuring",
+          r.detail,
+        ];
+    return `<details class="tile" data-row="advice"${open ? " open" : ""}>
+      <summary><span><b>${esc(title)}</b>${esc(line)}</span></summary>
+      <p class="soft">${esc(
+        t.text ??
+          (r.knows_flow
+            ? ""
+            : "Do this in the settings of House Fingerprint. Past nights count too."),
+      )}</p></details>`;
   };
 
   class HouseFingerprintCard extends HTMLElement {
@@ -384,6 +442,9 @@
           show_house: "Show the whole house and the gas meter",
         })[s.name],
     });
+
+    // The rows that a person has opened
+    _open = new Set();
 
     setConfig(config) {
       this._config = config;
@@ -449,84 +510,121 @@
       const r = this._report;
       const root = this.shadowRoot;
       if (!root) return;
-      const cold = `${num(r.design_temperature)} °C`;
-      const known = r.rooms.filter((x) => x.needed_flow !== undefined);
-      this._flow = Math.round(
-        this._picked ?? r.goal_flow ?? r.needed_flow ?? 0,
-      );
-      const limit = known.find((x) => x.id === r.limiting_room_id);
-      const onSlider = root.activeElement?.id === "flow";
-
+      const outside = `${num(r.design_temperature)} °C`;
       const counted = r.rooms.filter((x) => x.counts);
-      const measured = counted.filter((x) => x.needed_flow !== undefined);
-      const open = counted.length - measured.length;
-      const head = limit
-        ? `<p>On a ${cold} day, your house needs</p>
-          <div class="big">${num(r.needed_flow)} °C <small>water, ± ${num(
-            r.needed_flow_error,
-          )}</small></div>
-          <p>${esc(limit.name)} sets this.${
-            limit.held_back
-              ? " It may do with less: the valve of this room seems to hold back, or the water is cooler than the heating curve says."
-              : ""
-          }</p>
-          ${
-            open
-              ? `<p>${measured.length} of ${plural(
-                  counted.length,
-                  "room",
-                )} measured. Another one can need more.</p>`
-              : ""
-          }
-          <p class="soft">From ${plural(
-            limit.fit_nights,
-            "night",
-          )}, the coldest day at ${num(limit.coldest_night, 1)} °C${
-            limit.outdated ? ", all before the last change" : ""
-          }.</p>`
-        : `<p>${esc(r.detail)}</p><p class="soft">${
-            r.knows_flow
-              ? r.curve
-                ? "Only nights after the day that you entered for the heating curve count."
-                : ""
-              : "Do this in the settings of House Fingerprint. Past nights count too."
-          }</p>`;
+      const now = r.test.current ?? r.curve?.design_flow;
+      this._flow = Math.round(
+        this._picked ?? r.goal_flow ?? now ?? r.needed_flow ?? 0,
+      );
+      this._scale = scaleOf(r, this._flow);
+      const onSlider = root.activeElement?.id === "flow";
+      const limit = r.rooms.find((x) => x.id === r.limiting_room_id);
+      const row = (key, title, state, content) =>
+        `<details class="row" data-row="${key}"${
+          this._open.has(key) ? " open" : ""
+        }><summary><span>${title}</span><span class="soft">${state}</span></summary>
+          <div>${content}</div></details>`;
 
-      const rooms = known.length
-        ? `<label class="slide" for="flow"><span>Water on a ${cold} day</span>
-            <output for="flow">${num(this._flow)} °C</output></label>
-          <input id="flow" type="range" min="${Math.min(30, this._flow)}"
-            max="${Math.max(75, this._flow)}" step="1" value="${
-              this._flow
-            }"><p class="soft sum"></p><div class="rooms"></div>`
-        : `<div class="rooms"></div>`;
+      const top = limit
+        ? `<div class="top">${
+            now === undefined || now === null
+              ? ""
+              : `<div><div class="soft">Curve now</div>
+                <div class="big">${num(now)}°</div></div>`
+          }<div><div class="soft">Needed at ${outside}</div>
+            <div class="big">${num(r.needed_flow)}°
+              <small>± ${num(r.needed_flow_error)}</small></div></div></div>`
+        : "";
+      const [low, high] = this._scale;
+      const rooms = `${
+        limit
+          ? `<p class="soft">Water that each room needs at ${outside} outside.</p>
+          <p class="soft"><output for="flow"></output></p>
+          <div class="scale"><input id="flow" type="range" min="${low}" max="${high}"
+            step="1" value="${this._flow}" aria-label="Water temperature"></div>`
+          : ""
+      }<div class="rooms"></div>${
+        limit
+          ? `<p class="soft note">${esc(limit.name)}: ${plural(
+              limit.fit_nights,
+              "night",
+            )}, the coldest day at ${num(limit.coldest_night)} °C${
+              limit.outdated ? ", before the last change" : ""
+            }.</p>`
+          : ""
+      }`;
+      const h = r.house;
+      const steps = r.next_steps.map((s) => `<li>${esc(s)}</li>`).join("");
 
       root.innerHTML = `<style>${STYLE}</style><ha-card>
         ${this._config.title ? `<h2>${esc(this._config.title)}</h2>` : ""}
-        <section>${head}</section>
-        <section>${rooms}</section>
-        ${nextPart(r)}
-        <section>${changesPart(r)}</section>
+        ${top}${adviceTile(r, this._open.has("advice"))}
+        ${row(
+          "rooms",
+          "Rooms",
+          `${counted.filter(measured).length} of ${counted.length} measured`,
+          rooms,
+        )}
         ${
           this._config.show_house === false
             ? ""
-            : `<section>${housePart(r, this._edited, this._listOpen)}</section>`
+            : row(
+                "house",
+                "Whole house",
+                h.heat_load === undefined || h.outdated
+                  ? `${Math.min(h.periods, h.periods_needed)} of ${
+                      h.periods_needed
+                    } weeks`
+                  : `${num(h.heat_load, 1)} kW`,
+                housePart(r, this._edited, this._listOpen),
+              )
         }
-        <section><details class="summary"${this._summaryOpen ? " open" : ""}>
-          <summary>Summary to send or keep</summary>
-          <textarea readonly aria-label="Summary">${esc(r.summary)}</textarea>
-          <button type="button" class="copy">Copy</button></details></section>
+        ${row(
+          "changes",
+          "Before and after",
+          r.changes.length ? plural(r.changes.length, "change") : "",
+          changesPart(r),
+        )}
+        ${
+          steps
+            ? row(
+                "steps",
+                "To do",
+                r.next_steps.length,
+                `<ul class="steps">${steps}</ul>`,
+              )
+            : ""
+        }
+        ${row(
+          "summary",
+          "Summary to send",
+          "",
+          `<textarea readonly aria-label="Summary">${esc(r.summary)}</textarea>
+          <button type="button" class="copy">Copy</button>`,
+        )}
       </ha-card>`;
       this._drawRooms();
       // The calendar icon of the date field follows the theme, not the system.
       root.host.style.colorScheme = this._hass.themes?.darkMode
         ? "dark"
         : "light";
+      root.querySelectorAll("details[data-row]").forEach((d) =>
+        d.addEventListener("toggle", () => {
+          if (d.open) this._open.add(d.dataset.row);
+          else this._open.delete(d.dataset.row);
+        }),
+      );
+      root.querySelector(".rooms").addEventListener("click", (event) => {
+        const id = event.target.closest(".room")?.dataset.room;
+        if (!id) return;
+        this._room = this._room === id ? undefined : id;
+        this._drawRooms();
+        root.querySelector(`.room[data-room="${CSS.escape(id)}"]`).focus();
+      });
       const slider = root.querySelector("#flow");
       slider?.addEventListener("input", () => {
         this._sliding = true;
         this._flow = this._picked = Number(slider.value);
-        root.querySelector("output").textContent = `${num(this._flow)} °C`;
         this._drawRooms();
       });
       slider?.addEventListener("change", () => (this._sliding = false));
@@ -536,9 +634,6 @@
     }
 
     _bindSummary(root) {
-      root.querySelector(".summary").addEventListener("toggle", (event) => {
-        this._summaryOpen = event.target.open;
-      });
       const button = root.querySelector(".copy");
       button.addEventListener("click", async () => {
         const text = root.querySelector("textarea");
@@ -597,21 +692,27 @@
 
     _drawRooms() {
       const r = this._report;
+      const root = this.shadowRoot;
       const need = (x) => x.needed_flow ?? -1;
-      const known = r.rooms.filter(
-        (x) => x.counts && x.needed_flow !== undefined,
-      );
-      const cold = known.filter((x) =>
-        isCold(x, this._flow, r.design_temperature),
+      const cold = r.rooms.filter(
+        (x) => x.counts && Math.round(need(x)) > this._flow,
       ).length;
-      const sum = this.shadowRoot.querySelector(".sum");
-      if (sum)
-        sum.textContent = cold
-          ? `${cold} of ${plural(known.length, "room")} stay too cold.`
-          : "Warm enough for every measured room.";
-      this.shadowRoot.querySelector(".rooms").innerHTML = [...r.rooms]
+      const output = root.querySelector("output");
+      if (output)
+        output.innerHTML = `<b>${num(this._flow)} °C water</b>: ${
+          cold ? `too cold for ${plural(cold, "room")}` : "enough for all"
+        }`;
+      root.querySelector(".rooms").innerHTML = [...r.rooms]
         .sort((a, b) => need(b) - need(a))
-        .map((room) => roomRow(room, this._flow, r.design_temperature))
+        .map((x) =>
+          roomRow(
+            x,
+            this._flow,
+            r.design_temperature,
+            this._scale,
+            x.id === this._room,
+          ),
+        )
         .join("");
     }
 
