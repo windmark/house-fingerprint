@@ -12,7 +12,12 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfPower,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -20,7 +25,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, SUBENTRY_ROOM
+from .const import CONF_BURNER, CONF_PUMP, DOMAIN, SUBENTRY_ROOM
 from .coordinator import FingerprintConfigEntry, FingerprintCoordinator, Report
 
 
@@ -96,6 +101,54 @@ HOUSE = (
     ),
 )
 
+BOILER = (
+    ReportDescription(
+        key="gas_per_day",
+        translation_key="gas_per_day",
+        native_unit_of_measurement="m³/d",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value=lambda r: _boiler(r, "gas"),
+        details=lambda r: {
+            "calibrated": _boiler(r, "calibrated"),
+            "days": _round(_boiler(r, "days")),
+        },
+    ),
+    ReportDescription(
+        key="hot_water_share",
+        translation_key="hot_water_share",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda r: _percent(_boiler(r, "hot_water")),
+    ),
+    ReportDescription(
+        key="boiler_efficiency",
+        translation_key="boiler_efficiency",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value=lambda r: _percent(_boiler(r, "efficiency")),
+        details=lambda r: {
+            "error": _percent(_boiler(r, "efficiency_error")),
+            "return_temperature": _round(_boiler(r, "back")),
+        },
+    ),
+)
+
+PUMP = ReportDescription(
+    key="heat_pump_alone",
+    translation_key="heat_pump_alone",
+    device_class=SensorDeviceClass.TEMPERATURE,
+    native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+    state_class=SensorStateClass.MEASUREMENT,
+    suggested_display_precision=0,
+    value=lambda r: r["house"].get("pump", {}).get("alone"),
+    details=lambda r: {
+        "missing_on_the_coldest_day": _round(r["house"].get("pump", {}).get("missing"))
+    },
+)
+
 ROOM = (
     ReportDescription(
         key="room_needed_flow",
@@ -130,6 +183,14 @@ ROOM = (
 )
 
 
+def _boiler(report: Report, key: str) -> Any:
+    return (report["boiler"] or {}).get(key)
+
+
+def _percent(share: float | None) -> float | None:
+    return None if share is None else round(share * 100, 1)
+
+
 def _round(value: float | None) -> float | None:
     return None if value is None else round(value, 1)
 
@@ -140,7 +201,12 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    sensors = [ReportSensor(coordinator, d) for d in HOUSE] + [
+    house = [
+        *HOUSE,
+        *(BOILER if entry.options.get(CONF_BURNER) else ()),
+        *((PUMP,) if entry.options.get(CONF_PUMP) else ()),
+    ]
+    sensors = [ReportSensor(coordinator, d) for d in house] + [
         ReportSensor(coordinator, d, subentry.subentry_id)
         for d in ROOM
         for subentry in entry.subentries.values()

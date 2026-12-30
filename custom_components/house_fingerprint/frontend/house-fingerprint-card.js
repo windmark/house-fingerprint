@@ -372,7 +372,9 @@
             )} °C with hot water, ± ${num(
               h.heat_load_error,
               1,
-            )}</span></div></div>${h.outdated ? progress : ""}`;
+            )}</span></div></div>${h.outdated ? progress : ""}${
+              h.pump ? `<p class="soft note">${esc(h.pump.text)}</p>` : ""
+            }`;
     if (h.has_meter && !h.readings.length) return facts;
     const current = h.readings.find((x) => x.time === edited);
     const now = localInput(Date.now() / 1000);
@@ -411,6 +413,40 @@
         )}, last on ${dateText(h.readings.at(-1).time)}</summary>
         <p class="soft">Tap a reading to change it.</p><ul>${list}</ul></details>`
       }`;
+  };
+
+  // What the boiler did in the last days
+  const boilerPart = (b) => {
+    if (b.gas === undefined)
+      return `<p class="soft">This starts after one day of data.</p>`;
+    const fact = (value, text) =>
+      `<div><b>${value}</b><span class="soft">${text}</span></div>`;
+    const facts = [fact(`${num(b.gas, 1)} m³`, "gas a day")];
+    if (b.hot_water !== null)
+      facts.push(fact(`${num(b.hot_water * 100)} %`, "for hot water"));
+    if (b.efficiency !== null)
+      facts.push(
+        fact(
+          `${num(b.efficiency * 100)} %`,
+          `efficiency, ± ${num(b.efficiency_error * 100)}`,
+        ),
+      );
+    const lines = [
+      b.calibrated
+        ? `Compared with your gas meter, ± ${num(
+            b.calibration_error * 100,
+            1,
+          )} %.`
+        : "The boiler counts this itself. Two readings of the gas meter, a week apart, make it exact.",
+    ];
+    if (b.efficiency !== null)
+      lines.push(
+        `The efficiency is estimated: the water comes back with ${num(
+          b.back,
+        )} °C. The cooler it is, the more heat the boiler gets out of the gas.`,
+      );
+    return `<div class="facts">${facts.join("")}</div>
+      <p class="soft note">${lines.join("<br>")}</p>`;
   };
 
   // The one thing to do with the heating curve, in a few words
@@ -574,6 +610,12 @@
             step="1" value="${this._flow}" aria-label="Water temperature"></div>`
           : ""
       }<div class="rooms"></div>${
+        r.has_water_sensor && r.curve
+          ? `<p class="soft note">The water still comes from the heating curve. Your sensors take its place after ${
+              r.rooms[0]?.nights_needed ?? 10
+            } good nights, ${r.sensor_nights} so far.</p>`
+          : ""
+      }${
         limit
           ? `<p class="soft note">${esc(limit.name)}: ${plural(
               limit.fit_nights,
@@ -608,6 +650,18 @@
                   : `${num(h.heat_load, 1)} kW`,
                 housePart(r, this._edited, this._listOpen),
               )
+        }
+        ${
+          r.boiler
+            ? row(
+                "boiler",
+                "Boiler",
+                r.boiler.gas === undefined
+                  ? ""
+                  : `${num(r.boiler.gas, 1)} m³ a day`,
+                boilerPart(r.boiler),
+              )
+            : ""
         }
         ${row(
           "changes",

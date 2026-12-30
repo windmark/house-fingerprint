@@ -21,8 +21,10 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 
 from .const import (
+    CONF_BURNER,
     CONF_CHANGED_ROOMS,
     CONF_COUNTS,
+    CONF_CURVE_SETTING,
     CONF_DAY,
     CONF_DEMAND,
     CONF_DESIGN,
@@ -31,6 +33,7 @@ from .const import (
     CONF_FLOW,
     CONF_GAS_FACTOR,
     CONF_GOAL,
+    CONF_HOT_WATER,
     CONF_METERS,
     CONF_MORE_ROOMS,
     CONF_NEW_HEATING,
@@ -38,6 +41,7 @@ from .const import (
     CONF_OFFSET,
     CONF_OUTDOOR,
     CONF_PHONES,
+    CONF_PUMP,
     CONF_REMINDER,
     CONF_RETURN,
     CONF_ROOMS,
@@ -56,11 +60,16 @@ from .const import (
     SUBENTRY_CURVE,
     SUBENTRY_ROOM,
 )
+from .coordinator import curve_title
 from .discovery import (
+    BURNER,
+    CURVE_SETTING,
     FLOW,
+    HOT_WATER,
     RETURN,
     Thermometer,
     describe_rooms,
+    find_entity,
     find_thermometers,
     find_water,
 )
@@ -99,6 +108,12 @@ HOUSE = {
     vol.Optional(CONF_GOAL): _number(25, 75, 1, "°C"),
     vol.Optional(CONF_FLOW): _sensors("temperature", multiple=True),
     vol.Optional(CONF_RETURN): _sensors("temperature", multiple=True),
+    vol.Optional(CONF_BURNER): _sensors("energy", multiple=True),
+    vol.Optional(CONF_HOT_WATER): _sensors("energy", multiple=True),
+    vol.Optional(CONF_CURVE_SETTING): sel.EntitySelector(
+        sel.EntitySelectorConfig(domain=[Platform.NUMBER, Platform.SENSOR])
+    ),
+    vol.Optional(CONF_PUMP): _number(1, 50, 0.1, "kW"),
     vol.Optional(CONF_METERS): _sensors("energy", "gas", multiple=True),
     vol.Required(CONF_GAS_FACTOR, default=DEFAULT_GAS_FACTOR): _number(
         1, 15, 0.1, "kWh/m³"
@@ -195,10 +210,6 @@ def _reminder_schema(hass: HomeAssistant, saved: list[str]) -> vol.Schema:
     )
 
 
-def _curve_title(data: Mapping[str, Any]) -> str:
-    return f"{data[CONF_DESIGN_FLOW]:g} °C from {data[CONF_START]}"
-
-
 def _change_schema(entry: ConfigEntry) -> vol.Schema:
     rooms = [
         sel.SelectOptionDict(value=s.subentry_id, label=s.title)
@@ -267,7 +278,7 @@ class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(step_id="curve", data_schema=vol.Schema(CURVE))
         curve = user_input | {CONF_OFFSET: 0.0}
-        return await self._finish(_subentry(SUBENTRY_CURVE, _curve_title(curve), curve))
+        return await self._finish(_subentry(SUBENTRY_CURVE, curve_title(curve), curve))
 
     async def async_step_sensors(
         self, user_input: dict[str, Any] | None = None
@@ -276,18 +287,29 @@ class HouseFingerprintConfigFlow(ConfigFlow, domain=DOMAIN):
             schema = vol.Schema(
                 {
                     vol.Required(CONF_FLOW): HOUSE[CONF_FLOW],
-                    vol.Optional(CONF_RETURN): HOUSE[CONF_RETURN],
+                    **{
+                        vol.Optional(key): HOUSE[key]
+                        for key in (
+                            CONF_RETURN,
+                            CONF_BURNER,
+                            CONF_HOT_WATER,
+                            CONF_CURVE_SETTING,
+                        )
+                    },
                 }
             )
             found = {
                 CONF_FLOW: find_water(self.hass, FLOW),
                 CONF_RETURN: find_water(self.hass, RETURN),
+                CONF_BURNER: find_entity(self.hass, BURNER),
+                CONF_HOT_WATER: find_entity(self.hass, HOT_WATER),
             }
+            suggested: dict[str, Any] = {k: [v] for k, v in found.items() if v}
+            if setting := find_entity(self.hass, CURVE_SETTING, Platform.NUMBER):
+                suggested[CONF_CURVE_SETTING] = setting
             return self.async_show_form(
                 step_id="sensors",
-                data_schema=self.add_suggested_values_to_schema(
-                    schema, {k: [v] for k, v in found.items() if v}
-                ),
+                data_schema=self.add_suggested_values_to_schema(schema, suggested),
             )
         self._house |= user_input
         return await self._finish()
@@ -450,7 +472,7 @@ class CurveFlow(_SubentryFlow):
         return CURVE_SCHEMA
 
     def _title(self, data: Mapping[str, Any]) -> str:
-        return _curve_title(data)
+        return curve_title(data)
 
 
 class ChangeFlow(_SubentryFlow):

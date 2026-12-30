@@ -33,6 +33,9 @@ OUTDOOR = re.compile(
 )
 FLOW = re.compile(r"(?<![a-z])(cur)?flow_?temp|vorlauf|supply_?temp", re.IGNORECASE)
 RETURN = re.compile(r"(?<![a-z])ret(urn)?_?temp|r(ü|ue)cklauf", re.IGNORECASE)
+BURNER = re.compile(r"nrg_?total", re.IGNORECASE)
+HOT_WATER = re.compile(r"dhw_?nrg", re.IGNORECASE)
+CURVE_SETTING = re.compile(r"hc1_?designtemp", re.IGNORECASE)
 DEMAND = re.compile(r"heating_(power|demand)|valve_(position|opening)", re.IGNORECASE)
 
 # A room that is colder than this is probably not heated.
@@ -157,6 +160,15 @@ def find_water(hass: HomeAssistant, pattern: re.Pattern[str]) -> str | None:
             and not state.entity_id.endswith("_needed_flow_temperature")
         ),
         None,
+    )
+
+
+def find_entity(
+    hass: HomeAssistant, pattern: re.Pattern[str], domain: Platform = Platform.SENSOR
+) -> str | None:
+    """An entity by its name, as EMS-ESP names them."""
+    return next(
+        (e for e in hass.states.async_entity_ids(domain) if pattern.search(e)), None
     )
 
 

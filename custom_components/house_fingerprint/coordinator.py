@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from statistics import fmean
+from types import MappingProxyType
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -16,17 +18,19 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_NAME, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from . import core
-from .advice import curve_text, next_steps, summary
+from .advice import curve_text, next_steps, pump_text, summary
 from .const import (
+    CONF_BURNER,
     CONF_CHANGED_ROOMS,
     CONF_COUNTS,
+    CONF_CURVE_SETTING,
     CONF_DEMAND,
     CONF_DESIGN,
     CONF_DESIGN_FLOW,
@@ -34,11 +38,13 @@ from .const import (
     CONF_FLOW,
     CONF_GAS_FACTOR,
     CONF_GOAL,
+    CONF_HOT_WATER,
     CONF_METERS,
     CONF_NEW_HEATING,
     CONF_NIGHT_REDUCTION,
     CONF_OFFSET,
     CONF_OUTDOOR,
+    CONF_PUMP,
     CONF_RETURN,
     CONF_SPREAD,
     CONF_START,
@@ -64,6 +70,15 @@ EVER = datetime(2020, 1, 1, tzinfo=UTC)
 # A sensor without statistics for this long is gone, renamed or has no battery.
 SILENT = timedelta(days=3)
 SILENT_ISSUE = "silent_sensors"
+# How far the entered curve and the one that the sensors show may differ, in K
+SAME_CURVE = 1.5
+# A setting outside this range is no flow temperature.
+CURVE_RANGE = (25.0, 90.0)
+BOILER_DAYS = timedelta(days=7)
+
+
+def curve_title(data: Mapping[str, Any]) -> str:
+    return f"{data[CONF_DESIGN_FLOW]:g} °C from {data[CONF_START]}"
 
 
 def readings_store(
@@ -95,7 +110,48 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         await self.async_refresh()
 
     async def async_scheduled_refresh(self, _now: datetime) -> None:
-        await self.async_refresh()
+        if not self.async_follow_curve():
+            await self.async_refresh()
+
+    @callback
+    def async_follow_curve(self) -> bool:
+        """Note a new heating curve if the setting at the controller has changed.
+        True if so: the settings then changed, and everything loads again."""
+        entity_id = self.config_entry.options.get(CONF_CURVE_SETTING)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        try:
+            setting = float(state.state) if state else 0.0
+        except ValueError:
+            return False
+        if not CURVE_RANGE[0] <= setting <= CURVE_RANGE[1]:
+            return False
+        last = max(
+            self._subentries(SUBENTRY_CURVE),
+            key=lambda s: str(s.data[CONF_START]),
+            default=None,
+        )
+        today = dt_util.now().date().isoformat()
+        if last and (
+            last.data[CONF_DESIGN_FLOW] == setting or last.data[CONF_START] > today
+        ):
+            return False
+        kept = last.data if last else {CONF_SPREAD: DEFAULT_SPREAD, CONF_OFFSET: 0.0}
+        data = {**kept, CONF_DESIGN_FLOW: setting, CONF_START: today}
+        title = curve_title(data)
+        entries = self.hass.config_entries
+        if last and last.data[CONF_START] == today:
+            return entries.async_update_subentry(
+                self.config_entry, last, data=data, title=title
+            )
+        return entries.async_add_subentry(
+            self.config_entry,
+            ConfigSubentry(
+                data=MappingProxyType(data),
+                subentry_type=SUBENTRY_CURVE,
+                title=title,
+                unique_id=None,
+            ),
+        )
 
     async def _async_update_data(self) -> Report:
         report = await get_instance(self.hass).async_add_executor_job(
@@ -140,6 +196,25 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
             for row in rows.get(entity_id, [])
             if (mean := row.get("mean")) is not None
         }
+
+    def _energy(self, entity_ids: list[str]) -> dict[int, float]:
+        """What was counted in each hour, in kWh, by all of the sensors."""
+        if not entity_ids:
+            return {}
+        rows = statistics_during_period(
+            self.hass,
+            EVER,
+            None,
+            set(entity_ids),
+            "hour",
+            {"energy": "kWh"},
+            {"change"},
+        )
+        total: dict[int, float] = defaultdict(float)
+        for row in (r for found in rows.values() for r in found):
+            if (change := row.get("change")) is not None:
+                total[int(row["start"])] += max(0.0, change)
+        return dict(total)
 
     def _outdoor(self, series: list[dict[int, float]]) -> dict[int, float]:
         """The coldest thermometer of each hour: the sun only ever warms one.
@@ -245,6 +320,20 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         flow = read(options.get(CONF_FLOW, []))
         back = read(options.get(CONF_RETURN, []))
         renewed = [c.start for c in changes if c.new_heating]
+        burner = self._energy(options.get(CONF_BURNER, []))
+        hot_water = self._energy(options.get(CONF_HOT_WATER, []))
+        for key, counted in ((CONF_BURNER, burner), (CONF_HOT_WATER, hot_water)):
+            last = max(counted, default=0)
+            # The one of an old boiler is silent for a good reason.
+            replaced = any(
+                dt_util.start_of_local_day(day).timestamp()
+                >= last - SILENT.total_seconds()
+                for day in renewed
+                if day <= today
+            )
+            if options.get(key) and last < recent and not (last and replaced):
+                silent.append(options[key][-1])
+        tank = core.tank_hours(hot_water, burner)
         usable = [c for c in curves if not core.is_renewed(c, renewed, today)]
         # The one in use, or else the first one to come
         current = max(
@@ -281,6 +370,7 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                     design,
                     tz,
                     renewed,
+                    tank,
                 )
                 if starts or flow
                 else {}
@@ -304,7 +394,7 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                     if n.day > today - timedelta(days=core.TEST_DAYS)
                     # Not before the first whole day of the setting in use
                     and (
-                        n.source != "curve"
+                        fit.source != "curve"
                         or (current and n.day > current.start + timedelta(days=1))
                     )
                 ]
@@ -313,7 +403,26 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
                 )
 
         heat, silent_meters = self._heat_by_day(changes)
-        house = self._house(heat, outdoor, readings, changes, phase, indoor)
+        calibration = core.calibrate(readings, burner)
+        counted_days = None
+        if calibration and not options.get(CONF_METERS):
+            gas_factor = options.get(CONF_GAS_FACTOR, DEFAULT_GAS_FACTOR)
+            counted_days = core.burner_days(burner, calibration.factor * gas_factor, tz)
+        house = self._house(
+            heat, counted_days, outdoor, readings, changes, phase, indoor
+        )
+        pump = options.get(CONF_PUMP)
+        if pump and "heat_load" in house:
+            house["pump"] = {
+                "output": pump,
+                **asdict(
+                    core.pump_fit(house["heat_loss"], house["heat_load"], pump, design)
+                ),
+            }
+            house["pump"]["text"] = pump_text(house["pump"], design)
+        known = [r["source"] for r in rooms if "source" in r]
+        # Until there are enough nights with the sensors, the entered curve counts.
+        by_sensor = bool(flow) and (not known or any(s != "curve" for s in known))
         week_ago = (dt_util.utcnow() - timedelta(days=7)).timestamp()
         week = [t for hour, t in outdoor.items() if hour >= week_ago]
         report = {
@@ -321,7 +430,10 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
             "design_temperature": design,
             "knows_flow": bool(flow) or current is not None,
             # What the results assume, if no sensor measures the water
-            "curve": None if flow or not current else asdict(current),
+            "curve": None if by_sensor or not current else asdict(current),
+            "has_water_sensor": bool(options.get(CONF_FLOW)),
+            "sensor_nights": max((r["sensor_nights"] for r in rooms), default=0),
+            "boiler": self._boiler(burner, hot_water, back, readings, calibration),
             "target": wanted,
             "goal_flow": options.get(CONF_GOAL),
             "mild": bool(week) and fmean(week) >= core.HEATING_LIMIT,
@@ -345,21 +457,65 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         }
         report |= _status(report, today)
         sensed = any(r.fit.source != "curve" for r in tested)
+        setting = current.design_flow if current else None
+        if sensed and setting is not None:
+            shown = next(
+                (
+                    s
+                    for r in tested
+                    if (s := core.measured_setting(r.nights, design)) is not None
+                ),
+                None,
+            )
+            # Without an entry for a new setting, the sensors know better.
+            if shown is not None and abs(shown - setting) > SAME_CURVE:
+                setting = None
         step = core.next_step(
             tested,
-            current.design_flow if current and not sensed else None,
+            setting,
             options.get(CONF_GOAL),
             design,
         )
         report["test"] = asdict(step) | {
-            "text": curve_text(step, entered=not sensed) if tested else None
+            "text": curve_text(
+                step, entered=not sensed and not options.get(CONF_CURVE_SETTING)
+            )
+            if tested
+            else None
         }
         report["next_steps"] = next_steps(report, today)
         return report | {"summary": summary(report, today)}
 
+    def _boiler(
+        self,
+        burner: dict[int, float],
+        hot_water: dict[int, float],
+        back: dict[int, float],
+        readings: Readings,
+        calibration: core.Calibration | None,
+    ) -> Report | None:
+        """The boiler in the last days, or None if nothing counts its energy."""
+        if not burner:
+            return None
+        since = (dt_util.utcnow() - BOILER_DAYS).timestamp()
+        use = core.boiler_use(
+            {h: kwh for h, kwh in burner.items() if h >= since}, hot_water, back
+        )
+        factor = calibration.factor if calibration else 1 / core.BURNER_KWH
+        report: Report = {
+            "calibrated": calibration is not None,
+            "calibration_error": calibration.error if calibration else None,
+            # The first reading of the gas meter while the boiler counts
+            "first_reading": min(
+                (t for t in readings if t >= min(burner)), default=None
+            ),
+        }
+        return report | ({**asdict(use), "gas": use.kwh * factor} if use else {})
+
     def _house(
         self,
         heat: dict[date, tuple[float, core.Kind]],
+        counted: dict[date, tuple[float, core.Kind]] | None,
         outdoor: dict[int, float],
         readings: Readings,
         changes: list[core.Change],
@@ -370,14 +526,20 @@ class FingerprintCoordinator(DataUpdateCoordinator[Report]):
         tz = dt_util.get_default_time_zone()
         factor = self.config_entry.options.get(CONF_GAS_FACTOR, DEFAULT_GAS_FACTOR)
         # One kind of period in one fit: a week of a meter, or a manual reading.
-        meter_days = core.by_phase(core.meter_days(heat, outdoor, tz), changes)
+        # Only the boiler shares one with the readings, as they calibrate it.
+        meter_days = core.by_phase(
+            core.meter_days(heat if counted is None else counted, outdoor, tz), changes
+        )
         meter = {p: core.weeks(days) for p, days in meter_days.items()}
         manual = core.by_phase(
             core.reading_periods(readings, factor, outdoor, tz), changes
         )
-        better = {
-            p: w for p, w in meter.items() if len(core.cold(w)) >= core.MIN_PERIODS
-        }
+        if counted is not None:
+            better = {p: core.fill_up(w, manual.get(p, [])) for p, w in meter.items()}
+        else:
+            better = {
+                p: w for p, w in meter.items() if len(core.cold(w)) >= core.MIN_PERIODS
+            }
         phases = {
             p: core.with_rooms(periods, indoor)
             for p, periods in sorted((meter | manual | better).items())
@@ -454,6 +616,7 @@ def _room(
         "nights": counts[phase],
         "phases": counts,
         "nights_needed": core.MIN_NIGHTS,
+        "sensor_nights": sum(n.source != "curve" for n in phases.get(phase, [])),
         "skipped": dict(skipped),
         "comparisons": [
             _comparison(c) | {"changed_room": not swapped.isdisjoint(c.changes)}
@@ -463,9 +626,8 @@ def _room(
     for number, group in reversed(phases.items()):
         if fit := core.best_fit(group):
             flow, error = core.needed_flow(fit, target, design)
-            nights = sorted(
-                (n for n in group if n.source == fit.source), key=lambda n: n.day
-            )
+            # Of every source: how warm the room was does not depend on it.
+            nights = sorted(group, key=lambda n: n.day)
             return report | {
                 "outdated": number < phase,
                 "needed_flow": flow,
@@ -527,4 +689,9 @@ def _status(report: Report, today: date) -> Report:
     else:
         status = "ready"
         detail = f"Results for {ready} of {len(rooms)} rooms."
+        if report["has_water_sensor"] and report["curve"]:
+            detail += (
+                " The water sensors take the place of the heating curve after "
+                f"{needed} nights, {report['sensor_nights']} so far."
+            )
     return {"status": status, "detail": detail, "first_result": None}
