@@ -51,7 +51,7 @@ A high ratio is good: the radiator is large for what the room loses.
 
 - `indoor`: mean of the room thermometer in the 6 hours.
 - `outdoor`: mean of the coldest outdoor thermometer in each hour, because the sun warms a sensor and never cools it. An hour counts only if all of them have data. Otherwise, a sensor that is added or removed looks like another climate.
-- `water`: the mean of flow and return, as the steady temperature that gives the same heat as the changing one. Up to 4 hours in which the flow is 8 K above its usual value do not count: the boiler heats the hot water tank. There are three sources, the best one first:
+- `water`: the mean of flow and return, as the steady temperature that gives the same heat as the changing one. Up to 4 hours in which the flow is 8 K above its usual value do not count: the boiler heats the hot water tank. That finds long charges. A charge of 15 minutes adds only about 5 K to the mean of the hour, so if a sensor counts the energy for hot water, all hours with hot water are left out, as long as 8 others remain. The radiators get nothing during a charge, so the output of the day is made smaller by the time it took. This time is the part of hot water in the energy of the burner in that hour. In a simulation with a charge every 3 hours, the ratio was more than 8 % too low without this, and is right to 2 % with it. There are three sources, the best one first:
   - `both`: flow and return sensors,
   - `flow`: a flow sensor minus half of a usual 5 K spread,
   - `curve`: the heating curve, the spread and the night reduction that were read at the controller. The first day of a curve does not count, because the hour of the change is not known.
@@ -63,6 +63,8 @@ A high ratio is good: the radiator is large for what the room loses.
 - the room is at least 8 K warmer than outside, so that free heat is a small part,
 - the water is at least 6 K warmer than the room, so that the heating is on,
 - the valve demand is at least 80 %, if the room has a demand sensor. A closed valve would look like a small radiator.
+
+**From a curve to sensors.** With new sensors, the fit from the curve stays until 10 nights have the better source. The advice for the next setting uses the nights of both, because it needs only the room temperature and not the water.
 
 **Result.** The median ratio of the nights that have the same source. The error is the 95 % error of the median. One night is similar to the next (a correlation of at least 0.3 is assumed), so 60 nights are worth about 30 or less. For few nights, Student's t makes the error larger. At least 10 nights are necessary.
 
@@ -112,6 +114,16 @@ Radiators and valves have no influence on this.
 A meter sensor gives one point for 7 days in a row. The walls follow the weather days later, so single days make the slope 7 % too small. A day counts only if the meter also has data on the day before and after it, because Home Assistant puts all the heat of a gap on one day. If there is more than one meter, all meters that the phase has must be there. Manual readings give one point between two readings, weighted by its length. Only periods below 14 °C count, and at most 10 % of the days of a period may be warmer. A gap between two readings that has a summer in it does not count. A fit needs 6 periods, and 5 K between the coldest and the mildest.
 
 Gas in m³ is multiplied by the heat that the boiler delivers per m³ (default 9.5 kWh). An error in this factor scales the W/K, but not a before/after change with the same boiler and the same control. Hot bursts condense less than a steady curve, so a new control must be entered as new heating. If the heat source changes, 15 % is added to the error, because the real value is between about 8.3 and 11 kWh. After a change from gas to a heat pump, the heat meter of the heat pump must be a heat output meter, not an electricity meter.
+
+## Method: boiler
+
+A boiler has no gas meter. A gateway calculates the energy from the modulation of the burner and the nominal power, so it is only as right as that number, and it is the energy of the gas, not the heat. Thus it is never used as a heat meter. The first and the last gas meter reading in the time in which it was counted give the m³ for each kWh. The error is 1 m³ of the difference, because most people read whole m³. At least 3 days and 20 m³ are necessary.
+
+A calibrated boiler gives weeks for the line of the house, with the same factor for the heat from 1 m³. Manual readings fill the time before the boiler was counted. Both measure the same gas, so they can share one line.
+
+**Efficiency.** It cannot be measured without a heat meter. The estimate is the part of the gross calorific value that a condensing boiler gives to the water at a return temperature: 97.5 % at 30 °C, 94.3 % at 40 °C, 90.7 % at 50 °C and 88 % from 57 °C, where nothing condenses. Hot water counts with 88 %. The error is set to 4 %. It is only shown, and changes no other result.
+
+**Heat pump.** The output of a heat pump falls with the outdoor temperature, by about 2 % of its output at −7 °C for each K. Where this line meets that of the house, the heat pump needs help. The heat of the house includes hot water.
 
 ## Architecture
 

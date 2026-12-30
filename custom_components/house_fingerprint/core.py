@@ -48,6 +48,10 @@ MIN_DAY_HOURS = 20
 TANK = 8.0
 # In more hours than this, it is the heating itself, which is off for the rest.
 TANK_HOURS = 4
+# So many hours without hot water must be left to tell the heating water.
+MIN_CLEAN_HOURS = 8
+# Less hot water than this in one hour, in kWh, is only the rest of the hour before.
+MIN_HOT_WATER = 0.05
 MAX_DRIFT = 0.7
 MIN_LIFT = 8.0
 MIN_WATER_LIFT = 6.0
@@ -88,6 +92,22 @@ INDOOR = 20.0
 # share, and how far off the rooms can be if no thermometer covers them, in K.
 HOUSE_BIAS = 0.03
 INDOOR_ERROR = 1.0
+
+# To compare what the boiler counts with the gas meter: at least so many days and m³
+MIN_CALIBRATION_DAYS = 3
+MIN_CALIBRATION_GAS = 20.0
+# What a boiler counts for 1 m³ of gas, in kWh, until the gas meter has shown it
+BURNER_KWH = 10.0
+# The part of the energy in the gas (gross calorific value) that a condensing boiler
+# gives to the water, by its return temperature. Above the last one, nothing condenses.
+EFFICIENCY = ((30.0, 0.975), (40.0, 0.943), (50.0, 0.907), (57.0, 0.88))
+EFFICIENCY_ERROR = 0.04
+# While the tank is heated, the return is mostly too hot to condense.
+TANK_EFFICIENCY = 0.88
+# The outdoor temperature at which the output of a heat pump is given, and how much
+# more it gives for each K above that, as a share
+PUMP_OUTDOOR = -7.0
+PUMP_PER_K = 0.02
 
 Z95 = 1.96
 # A night is at least this similar to the one before it.
@@ -205,6 +225,44 @@ class HouseFit:
 
 
 @dataclass(frozen=True)
+class Calibration:
+    """What the boiler counts, compared with the gas meter."""
+
+    # m³ of gas for each kWh that the boiler counts
+    factor: float
+    # The 1 m³ that two readings can be off, as a share
+    error: float
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class BoilerUse:
+    """The boiler in the last days."""
+
+    days: float
+    # As the boiler counts it, for each day
+    kwh: float
+    # The part for hot water
+    hot_water: float | None
+    # The return temperature without the hours with hot water
+    back: float | None
+    # Of the energy in the gas. An estimate from the return temperature.
+    efficiency: float | None
+    efficiency_error: float = EFFICIENCY_ERROR
+
+
+@dataclass(frozen=True)
+class PumpFit:
+    """How far a heat pump of a given size heats the house as it is now."""
+
+    # The outdoor temperature down to which it needs no help
+    alone: float
+    # What is missing on the design day, in kW
+    missing: float
+
+
+@dataclass(frozen=True)
 class Comparison:
     """What the changes between two phases did."""
 
@@ -268,13 +326,17 @@ def judge_nights(
     design: float,
     tz: tzinfo,
     renewed: Sequence[date] = (),
+    tank: Hourly | None = None,
 ) -> dict[date, Night | Skip]:
     """Each night, or why it does not count: the room and its radiator must be in
     balance. The room is measured at night, without sun and people who come and
     go. Its heat is the mean of the 24 hours before, because the walls store it:
     a night setback cools the water far more than the room.
 
-    renewed: the days on which a new heating made the older curves useless."""
+    renewed: the days on which a new heating made the older curves useless.
+    tank: the hours in which the boiler heated the hot water tank, and the part of
+    the hour that this took. The radiators get nothing then."""
+    tank = tank or {}
     clock = {hour: datetime.fromtimestamp(hour, tz) for hour in indoor}
     by_day: dict[date, list[int]] = defaultdict(list)
     for hour in sorted(indoor.keys() & outdoor.keys()):
@@ -303,11 +365,16 @@ def judge_nights(
         source: Source
         curve = _curve_on(day, curves, renewed)
         water = {h: flow[h] for h in whole if h in flow}
+        away = 0.0
         if len(water) >= MIN_DAY_HOURS:
+            away = sum(tank.get(h, 0.0) for h in water) / len(water)
+            clean = {h: t for h, t in water.items() if h not in tank}
+            if len(clean) >= MIN_CLEAN_HOURS:
+                water = clean
             usual = median(water.values())
-            tank = {h for h, t in water.items() if t > usual + TANK}
-            if len(tank) <= TANK_HOURS:
-                water = {h: t for h, t in water.items() if h not in tank}
+            hot = {h for h, t in water.items() if t > usual + TANK}
+            if len(hot) <= TANK_HOURS:
+                water = {h: t for h, t in water.items() if h not in hot}
             halves = [(t - back[h]) / 2 for h, t in water.items() if h in back]
             if len(halves) >= len(water) / 2:
                 source, half = "both", max(0.0, median(halves))
@@ -325,6 +392,7 @@ def judge_nights(
             nights[day] = "no_water"
             continue
         output = fmean(_power(t - half - indoor[h]) for h, t in water.items())
+        output *= 1 - away
         inside = fmean(room)
         night = Night(
             day,
@@ -490,6 +558,15 @@ class Step:
     target: float | None = None
 
 
+def measured_setting(nights: Sequence[Night], design: float) -> float | None:
+    """The heating curve that the water sensors show, as the flow temperature on
+    the design day. None if it moved."""
+    settings = [_design_flow(n, design) for n in nights]
+    if not settings or max(settings) - min(settings) > TEST_STEADY:
+        return None
+    return float(round(fmean(settings)))
+
+
 def next_step(
     rooms: Sequence[Tested], current: float | None, goal: float | None, design: float
 ) -> Step:
@@ -506,10 +583,9 @@ def next_step(
     if not ready:
         return Step("wait", count, current)
     if current is None:
-        settings = [_design_flow(n, design) for n in ready[0].nights]
-        if max(settings) - min(settings) > TEST_STEADY:
+        current = measured_setting(ready[0].nights, design)
+        if current is None:
             return Step("wait", 0)
-        current = float(round(fmean(settings)))
     now = {r.name: fmean(n.indoor for n in r.nights) for r in ready}
     coldest = min(ready, key=lambda r: now[r.name] - r.target)
 
@@ -740,6 +816,118 @@ def reading_periods(
             )
         start = end
     return periods
+
+
+def tank_hours(hot_water: Hourly, burner: Hourly) -> dict[int, float]:
+    """The hours in which the boiler heated the tank, and the part of the hour that
+    it took: its part of the energy, as the burner runs at much the same power.
+    Without the energy of the burner, that part is not known and taken as 0."""
+    return {
+        hour: min(1.0, kwh / burner[hour]) if burner.get(hour) else 0.0
+        for hour, kwh in hot_water.items()
+        if kwh >= MIN_HOT_WATER
+    }
+
+
+def calibrate(readings: Mapping[int, float], burner: Hourly) -> Calibration | None:
+    """How much gas the boiler really takes for each kWh that it counts, from the
+    first and the last reading of the gas meter while it counted."""
+    if not burner:
+        return None
+    begin, finish = min(burner), max(burner) + HOUR
+    inside = [t for t in sorted(readings) if begin <= t <= finish]
+    if len(inside) < 2:
+        return None
+    start, end = inside[0], inside[-1]
+    gas = readings[end] - readings[start]
+    counted = sum(
+        kwh * (min(end, hour + HOUR) - max(start, hour)) / HOUR
+        for hour, kwh in burner.items()
+        if hour < end and hour + HOUR > start
+    )
+    if (
+        end - start < MIN_CALIBRATION_DAYS * 24 * HOUR
+        or gas < MIN_CALIBRATION_GAS
+        or counted <= 0
+    ):
+        return None
+    return Calibration(gas / counted, 1 / gas, start, end)
+
+
+def burner_days(
+    burner: Hourly, factor: float, tz: tzinfo
+) -> dict[date, tuple[float, Kind]]:
+    """The heat of each whole day, from what the boiler counts.
+
+    factor: the heat for each kWh that it counts"""
+    days: dict[date, list[float]] = defaultdict(list)
+    for hour, kwh in burner.items():
+        days[datetime.fromtimestamp(hour, tz).date()].append(kwh)
+    whole = {d for d, v in days.items() if len(v) >= MIN_DAY_HOURS}
+    one = timedelta(days=1)
+    # After a gap, all the missed energy is on one day.
+    return {
+        d: (sum(days[d]) * factor, "gas")
+        for d in sorted(whole)
+        if {d - one, d + one} <= whole
+    }
+
+
+def fill_up(weeks: Sequence[Period], readings: Sequence[Period]) -> list[Period]:
+    """The weeks that the boiler counted, and the reading periods outside them."""
+    more = [
+        r for r in readings if all(r.end < w.start or r.start > w.end for w in weeks)
+    ]
+    return sorted([*weeks, *more], key=lambda p: p.start)
+
+
+def _efficiency(back: float) -> float:
+    if back <= EFFICIENCY[0][0]:
+        return EFFICIENCY[0][1]
+    for (cool, high), (hot, low) in pairwise(EFFICIENCY):
+        if back <= hot:
+            return high + (low - high) * (back - cool) / (hot - cool)
+    return EFFICIENCY[-1][1]
+
+
+def boiler_use(burner: Hourly, hot_water: Hourly, back: Hourly) -> BoilerUse | None:
+    """What the boiler did in the hours given, at least a day of them."""
+    total = sum(burner.values())
+    if len(burner) < 24 or total <= 0:
+        return None
+    for_tank = {h: min(kwh, hot_water.get(h, 0.0)) for h, kwh in burner.items()}
+    # The return of an hour with both says little about the heating.
+    heating = [
+        (kwh, back[h])
+        for h, kwh in burner.items()
+        if kwh > 0 and h in back and for_tank[h] < MIN_HOT_WATER
+    ]
+    weight = sum(kwh for kwh, _ in heating)
+    share = sum(for_tank.values()) / total
+    mean = sum(kwh * t for kwh, t in heating) / weight if weight else None
+    efficiency = None
+    if weight:
+        alone = sum(kwh * _efficiency(t) for kwh, t in heating) / weight
+        efficiency = share * TANK_EFFICIENCY + (1 - share) * alone
+    days = len(burner) / 24
+    return BoilerUse(days, total / days, share if hot_water else None, mean, efficiency)
+
+
+def pump_fit(
+    heat_loss: float, heat_load: float, output: float, design: float
+) -> PumpFit:
+    """Where the line of the house meets that of the heat pump.
+
+    heat_loss in W/K and heat_load in kW: of the house. output: of the heat pump at
+    PUMP_OUTDOOR, in kW."""
+    slope = heat_loss / 1000
+    more = output * PUMP_PER_K
+
+    def gives(outdoor: float) -> float:
+        return output + more * (outdoor - PUMP_OUTDOOR)
+
+    missing = heat_load - gives(design)
+    return PumpFit(design + max(0.0, missing) / (slope + more), max(0.0, missing))
 
 
 def with_rooms(
