@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.11.0] - 2026-12-30
+
 ### Added
 
 - The energy that a boiler counts can be used, for example from EMS-ESP. Two gas meter readings, a week apart, make it as exact as the meter. After that, one reading a month is enough.
