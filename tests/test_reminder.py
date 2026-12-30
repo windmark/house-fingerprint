@@ -112,6 +112,22 @@ async def test_no_question_after_a_new_reading(home, freezer):
     assert len(sent) == 1
 
 
+async def test_a_calibrated_boiler_is_asked_about_once_a_month(home, freezer):
+    sent = async_mock_service(home, "notify", PHONE)
+    entry = await set_up(home, reminder=weekly())
+    await add(home, 22800, 6)
+    report = entry.runtime_data.data
+    report["boiler"] = {"calibrated": True}
+    await at_ten(home, freezer, TOMORROW)
+    assert not sent
+    report["boiler"] = {"calibrated": False}
+    await at_ten(home, freezer, TOMORROW + timedelta(days=7))
+    assert len(sent) == 1
+    entry.runtime_data.data["boiler"] = {"calibrated": True}
+    await at_ten(home, freezer, TOMORROW + timedelta(days=28))
+    assert len(sent) == 2
+
+
 async def test_no_question_in_warm_weeks(home, freezer):
     sent = async_mock_service(home, "notify", PHONE)
     await record_means(home, {OUT: weather(START, 62, 20)})

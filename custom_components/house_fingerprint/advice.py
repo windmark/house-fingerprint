@@ -14,6 +14,8 @@ type Report = dict[str, Any]
 # Asked for this long after a change
 CURVE_QUESTION = timedelta(days=60)
 READING_AGE = timedelta(days=10)
+# Once the boiler is calibrated, a reading only keeps it so.
+CALIBRATED_AGE = timedelta(days=35)
 
 
 def _day(day: date) -> str:
@@ -120,19 +122,50 @@ def next_steps(report: Report, today: date) -> list[str]:
             "closed valve do not count. If you keep a room cool on purpose, switch "
             "off that it counts for the house."
         )
+    boiler = report["boiler"]
+    calibrated = bool(boiler and boiler["calibrated"])
+    asked = False
+    if boiler and not calibrated and not house["has_meter"]:
+        first = boiler["first_reading"]
+        again = _read_on(first) + timedelta(days=7) if first else None
+        if again is None:
+            steps.append(
+                "Read the gas meter now, and again in a week. Then the energy that "
+                "your boiler counts is as exact as the meter."
+            )
+            asked = True
+        elif today >= again:
+            steps.append("Read the gas meter. Then your boiler is calibrated.")
+            asked = True
+    age = CALIBRATED_AGE if calibrated else READING_AGE
     if (
-        house["readings"]
+        not asked
+        and house["readings"]
         and not house["has_meter"]
         and not report["mild"]
-        and (last := _read_on(house["readings"][-1]["time"])) <= today - READING_AGE
+        and (last := _read_on(house["readings"][-1]["time"])) <= today - age
     ):
         steps.append(f"Read the gas meter. The last reading is from {_day(last)}.")
-    if any(r.get("source") == "curve" for r in rooms):
+    if not report["has_water_sensor"] and any(
+        r.get("source") == "curve" for r in rooms
+    ):
         steps.append(
             "Add sensors for the flow and return temperature. They make the results "
             "about twice as certain."
         )
     return steps
+
+
+def pump_text(pump: Report, design: float) -> str:
+    size = f"A heat pump with {pump['output']:g} kW at −7 °C"
+    if not pump["missing"]:
+        return f"{size} heats this house alone, also at {design:g} °C."
+    text = (
+        f"{size} heats this house alone down to about {pump['alone']:.0f} °C. At "
+        f"{design:g} °C, about {pump['missing']:.1f} kW are missing. This is the house "
+        "as it was measured, before any work that is still planned."
+    )
+    return text.replace(" -", " −")
 
 
 def _read_on(stamp: int) -> date:
@@ -195,6 +228,22 @@ def summary(report: Report, today: date) -> str:
         ]
     else:
         lines.append("- Not measured yet")
+
+    if pump := house.get("pump"):
+        lines.append(f"- {pump['text']}")
+
+    if (boiler := report["boiler"]) and "gas" in boiler:
+        lines += ["", f"BOILER, LAST {boiler['days']:.0f} DAYS"]
+        sure = "" if boiler["calibrated"] else ", not compared with the gas meter yet"
+        lines.append(f"- Gas: {boiler['gas']:.1f} m³ a day{sure}")
+        if boiler["hot_water"] is not None:
+            lines.append(f"- For hot water: {boiler['hot_water'] * 100:.0f} %")
+        if boiler["efficiency"] is not None:
+            lines.append(
+                f"- Efficiency: about {boiler['efficiency'] * 100:.0f} ± "
+                f"{boiler['efficiency_error'] * 100:.0f} % of the energy in the gas, "
+                f"estimated from a return temperature of {boiler['back']:.0f} °C"
+            )
 
     effects = [("Whole house, heat needed", c) for c in house["comparisons"]] + [
         (f"{r['name']}, heat lost", c)

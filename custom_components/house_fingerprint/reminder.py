@@ -27,6 +27,8 @@ EVENT = "mobile_app_notification_action"
 TITLE = "Gas meter"
 # A reading this new answers the question of this week.
 FRESH = timedelta(days=2)
+# With a boiler that counts its gas, so many seconds between two questions
+MONTH = 27 * 86400
 # A reminder that Home Assistant missed is sent up to this late.
 LATE = timedelta(days=2)
 PHONE_ISSUE = "missing_phone"
@@ -97,6 +99,12 @@ def async_setup_reminder(
         last = max(coordinator.readings.items(), default=None)
         return last if last and last[0] > since else None
 
+    def enough(now: datetime) -> bool:
+        """The boiler counts the gas, and needs the meter only now and then."""
+        boiler = coordinator.data and coordinator.data["boiler"]
+        last = max(coordinator.readings, default=0)
+        return bool(boiler and boiler["calibrated"] and now.timestamp() - last < MONTH)
+
     async def send(message: str, button: dict[str, str]) -> None:
         for phone in settings[CONF_PHONES]:
             try:
@@ -123,7 +131,7 @@ def async_setup_reminder(
         check_phones()
         # In summer, a reading says nothing about the house.
         mild = coordinator.data and coordinator.data["mild"]
-        if mild or fresh():
+        if mild or fresh() or enough(now):
             return
         message = "What does the gas meter show?"
         if last := max(coordinator.readings.items(), default=None):

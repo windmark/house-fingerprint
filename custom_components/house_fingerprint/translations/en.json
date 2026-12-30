@@ -47,11 +47,17 @@
         "title": "Water temperature sensors",
         "data": {
           "flow_sensor": "Flow temperature sensor",
-          "return_sensor": "Return temperature sensor"
+          "return_sensor": "Return temperature sensor",
+          "burner_energy": "Energy of the burner",
+          "hot_water_energy": "Energy for hot water",
+          "curve_setting": "Setting of the heating curve"
         },
         "data_description": {
           "flow_sensor": "The temperature of the water that goes to the radiators.",
-          "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows."
+          "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows.",
+          "burner_energy": "The energy of the gas that the boiler burned, in kWh, as the boiler counts it. In EMS-ESP it is “nrgtotal”. Two gas meter readings, a week apart, make it as exact as the meter.",
+          "hot_water_energy": "The part of it for hot water. In EMS-ESP it is “dhw nrg”. Hours in which the boiler heats the tank then do not count as heating water.",
+          "curve_setting": "The flow temperature on the coldest day, as it is set at the controller. In EMS-ESP it is “hc1 designtemp”. A new setting is then noted for you, once a day."
         }
       }
     },
@@ -71,6 +77,10 @@
           "heat_meters": "Heat or gas meters",
           "gas_factor": "Heat from 1 m³ of gas",
           "return_sensor": "Return temperature sensors",
+          "burner_energy": "Energy of the burner",
+          "hot_water_energy": "Energy for hot water",
+          "curve_setting": "Setting of the heating curve",
+          "heat_pump_output": "Output of the heat pump you plan",
           "target_temperature": "Temperature you want in your rooms",
           "goal_flow": "Flow temperature you aim for"
         },
@@ -81,6 +91,10 @@
           "heat_meters": "Meters of delivered heat in kWh, or of gas in m³. Not the electricity of a heat pump.",
           "gas_factor": "Used for gas meters and for readings by hand. 9.5 fits a condensing boiler.",
           "return_sensor": "The temperature of the water that comes back. With it, a new heat pump can be told apart from better windows. Keep old sensors here too.",
+          "burner_energy": "The energy of the gas that the boiler burned, in kWh, as the boiler counts it. In EMS-ESP it is “nrgtotal”. Two gas meter readings, a week apart, make it as exact as the meter.",
+          "hot_water_energy": "The part of it for hot water. In EMS-ESP it is “dhw nrg”. Hours in which the boiler heats the tank then do not count as heating water.",
+          "curve_setting": "The flow temperature on the coldest day, as it is set at the controller. In EMS-ESP it is “hc1 designtemp”. A new setting is then noted for you, once a day.",
+          "heat_pump_output": "Optional. The highest output at −7 °C outside and at the flow temperature you need, from the data sheet. You then see how cold it can get before the heat pump needs help.",
           "target_temperature": "For all rooms that have no temperature of their own. You can give each room its own in its settings.",
           "goal_flow": "Optional, on the coldest day. For example what your heat pump is planned for. The slider starts here, and the advice for the heating curve never goes lower."
         },
@@ -269,6 +283,18 @@
       "room_nights": {
         "name": "{room} good nights",
         "unit_of_measurement": "nights"
+      },
+      "gas_per_day": {
+        "name": "Gas use per day"
+      },
+      "hot_water_share": {
+        "name": "Gas for hot water"
+      },
+      "boiler_efficiency": {
+        "name": "Boiler efficiency"
+      },
+      "heat_pump_alone": {
+        "name": "Heat pump alone down to"
       }
     }
   },

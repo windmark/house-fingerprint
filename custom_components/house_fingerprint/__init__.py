@@ -85,6 +85,8 @@ async def async_migrate_entry(
 
 async def async_setup_entry(hass: HomeAssistant, entry: FingerprintConfigEntry) -> bool:
     coordinator = FingerprintCoordinator(hass, entry)
+    # Before the listener for new settings, so that it does not load twice.
+    coordinator.async_follow_curve()
     # First, so that a reply during a restart gets an answer.
     async_setup_reminder(hass, entry, coordinator)
     await coordinator.async_config_entry_first_refresh()
