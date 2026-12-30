@@ -25,6 +25,7 @@ It answers three questions from data that you already record:
 Optional:
 
 - The demand of each valve in %. Nights with a closed valve then do not count.
+- The energy that your boiler counts, for example from [EMS-ESP](https://emsesp.org). It takes the place of a gas meter sensor.
 - A meter for heat or gas. Without a meter sensor, type in your gas meter about once a week.
 
 ## Install
@@ -78,6 +79,21 @@ The card lists what only you can do: a valve to open, a gas reading, a curve to 
 
 **Summary to send or keep** at the end of the card has all results as text, for an installer or as a record of the time before the work.
 
+### Boiler
+
+A gateway like [EMS-ESP](https://emsesp.org) shows what a boiler does. Select these sensors in the settings:
+
+- **Flow and return temperature.** They take the place of the heating curve after 10 good nights. Until then, the curve still counts.
+- **Energy of the burner**, `nrgtotal` in EMS-ESP. A boiler does not measure its gas. It calculates it from its power, and that can be wrong by 10 % or more. So read the gas meter when you add the sensor, and again a week later. From then on, the energy is corrected, and one reading a month is enough. If you change the nominal power in EMS-ESP later, the correction is wrong.
+- **Energy for hot water**, `dhw nrg` in EMS-ESP. While the boiler heats the tank, the radiators get nothing. These hours then do not count as heating water.
+- **Setting of the heating curve**, `hc1 designtemp` in EMS-ESP. A new setting is noted for you each morning.
+
+The card then shows the gas for each day, the part for hot water, and the efficiency. The efficiency is an estimate from the return temperature, for a condensing boiler.
+
+### Heat pump
+
+Enter the output of the heat pump you plan, at −7 °C outside and at the flow temperature you need. The card shows how cold it can get before the heat pump needs help, and what is missing on the coldest day. It uses the house as it was measured, before any work that is still planned.
+
 ### Changes
 
 Select **Add change** for work such as new windows, insulation or a heat pump. Set the first and the last day. If a room gets a new radiator, or loses a valve that was often closed, select it there. For a heat pump, a new controller, a new pump or a hydraulic balancing, switch on **New heat source, pump or water flow**.
@@ -112,6 +128,10 @@ After a change, the card compares the heat that the house needs in the same weat
 | Limiting room                | The room that needs the hottest water                                                 |
 | Heat loss                    | Of the whole house, in W/K                                                            |
 | Heat load on the coldest day | Of the whole house, in kW, with hot water                                             |
+| Heat pump alone down to      | The outdoor temperature down to which the planned heat pump needs no help             |
+| Gas use per day              | Of the boiler in the last 7 days, in m³                                               |
+| Gas for hot water            | Its part of the gas in the last 7 days, in %                                          |
+| Boiler efficiency            | An estimate from the return temperature, in %                                         |
 | Status                       | Diagnostic: ready, collecting nights, heating curve missing, or a sensor without data |
 | Good nights                  | Diagnostic, for each room: nights that count, and why others were skipped             |
 

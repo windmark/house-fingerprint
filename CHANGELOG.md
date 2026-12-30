@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- The energy that a boiler counts can be used, for example from EMS-ESP. Two gas meter readings, a week apart, make it as exact as the meter. After that, one reading a month is enough.
+- The card shows the boiler in the last 7 days: gas for each day, the part for hot water and an estimate of the efficiency.
+- Enter the output of a heat pump you plan, and see how cold it can get before it needs help.
+- The setting of the heating curve can be read from the controller. A new setting is then noted for you.
+- Sensors for the gas use per day, the gas for hot water, the boiler efficiency and the heat pump.
+
+### Changed
+
+- Hours in which the boiler heats the hot water tank no longer count as heating water, if a sensor counts the energy for hot water. Short charges made the radiators look too small.
+- The card and the status tell when new water sensors take the place of the heating curve.
+
+### Fixed
+
+- After water sensors were added, the advice for the heating curve stopped until 10 nights were measured.
+- The card asked for water sensors that were already there.
+
 ## [0.10.1] - 2026-12-24
 
 ### Changed
